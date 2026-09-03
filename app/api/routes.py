@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 
 from fastapi import (
@@ -7,7 +8,8 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 
 from app.entities.models import StudentDefinition, StudentState, TripState
-from app.entities.events import status_event
+from app.entities.events import status_event, trip_status_event
+from app.entities.status import TripStatus
 from app.api.schemas import StartTripRequest
 from app.mocks.students import STUDENT_DEFINITIONS, build_student_definition
 from app.services.trips import (
@@ -94,16 +96,39 @@ def create_router(
             return
 
         key = (trip_id, student_id)
+        sender = None
+        receiver = None
         try:
+            await websockets.accept(websocket)
             async with controller.student_subscription(trip_id, student_id) as student:
-                await websockets.connect(
+                sender = await websockets.connect(
                     key, websocket, status_event(student_id, student["status"])
                 )
-            while True:
-                await websocket.receive_text()
-        except WebSocketDisconnect:
+                trip = controller.snapshot(trip_id)
+                if trip["status"] == TripStatus.FAILED:
+                    websockets.send(key, websocket, trip_status_event(
+                        trip_id, trip["status"], trip["failure_reason"]
+                    ))
+            async def receive_messages() -> None:
+                while True:
+                    await websocket.receive_text()
+
+            receiver = asyncio.create_task(receive_messages())
+            done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                await task
+        except (WebSocketDisconnect, asyncio.TimeoutError, asyncio.CancelledError):
             pass
         finally:
             websockets.disconnect(key, websocket)
+            if receiver is not None:
+                receiver.cancel()
+            try:
+                await asyncio.gather(*(task for task in (sender, receiver) if task is not None),
+                                     return_exceptions=True)
+            except asyncio.CancelledError:
+                # The ASGI server may cancel the handler during disconnect.
+                # Remaining sender cleanup is bounded and tracked by the manager.
+                pass
 
     return router

@@ -7,6 +7,13 @@ from app.entities.status import StudentStatus, TripStatus
 Location = dict[str, float]
 
 
+class Telemetry(TypedDict):
+    trip_id: str
+    sequence: int
+    lat: float
+    lon: float
+
+
 class StudentDefinition(TypedDict):
     id: str
     name: str
@@ -26,5 +33,6 @@ class StudentState(TypedDict):
 class TripState(TypedDict):
     id: str
     status: TripStatus
+    failure_reason: str | None
     current_location: Location | None
     students: dict[str, StudentState]

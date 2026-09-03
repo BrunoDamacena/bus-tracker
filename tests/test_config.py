@@ -9,6 +9,7 @@ from app.core.config import Settings
 def test_default_and_custom_intervals() -> None:
     assert Settings().simulation_interval_seconds == 1.0
     assert Settings(simulation_interval_seconds=0.01).simulation_interval_seconds == 0.01
+    assert Settings().telemetry_timeout_seconds == 10
 
 
 def test_dotenv_and_shell_precedence(monkeypatch) -> None:
@@ -30,6 +31,37 @@ def test_dotenv_and_shell_precedence(monkeypatch) -> None:
 def test_invalid_interval_rejected(value) -> None:
     with pytest.raises(ValidationError):
         Settings(simulation_interval_seconds=value)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "invalid"])
+def test_invalid_telemetry_timeout_rejected(value) -> None:
+    with pytest.raises(ValidationError):
+        Settings(telemetry_timeout_seconds=value)
+
+
+def test_timeout_from_environment(monkeypatch) -> None:
+    monkeypatch.setenv("TELEMETRY_TIMEOUT_SECONDS", "2.5")
+    assert Settings.from_env().telemetry_timeout_seconds == 2.5
+
+
+@pytest.mark.parametrize("value", [0, -1, "nan", "inf"])
+def test_invalid_websocket_timeout_rejected(value):
+    with pytest.raises(ValidationError):
+        Settings(websocket_send_timeout_seconds=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5])
+def test_invalid_websocket_queue_size_rejected(value):
+    with pytest.raises(ValidationError):
+        Settings(websocket_queue_size=value)
+
+
+def test_websocket_settings_from_environment(monkeypatch):
+    monkeypatch.setenv("WEBSOCKET_QUEUE_SIZE", "32")
+    monkeypatch.setenv("WEBSOCKET_SEND_TIMEOUT_SECONDS", "0.5")
+    settings = Settings.from_env()
+    assert settings.websocket_queue_size == 32
+    assert settings.websocket_send_timeout_seconds == 0.5
 
 
 @pytest.mark.parametrize("value", [0, 65536, "invalid"])

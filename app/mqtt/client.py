@@ -1,13 +1,14 @@
 import asyncio
 import json
 import logging
+import math
 import threading
 from typing import Any
 
 import paho.mqtt.client as mqtt
 
 from app.core.config import MQTT_TOPIC
-from app.entities.models import Location
+from app.entities.models import Telemetry
 
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ class MQTTService:
         self.host = host
         self.port = port
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._location_queue: asyncio.Queue[Location] | None = None
+        self._location_queue: asyncio.Queue[Telemetry] | None = None
         self.connected = threading.Event()
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         self.client.on_connect = self._on_connect
@@ -32,7 +33,7 @@ class MQTTService:
     def start(
         self,
         loop: asyncio.AbstractEventLoop,
-        location_queue: asyncio.Queue[Location],
+        location_queue: asyncio.Queue[Telemetry],
     ) -> None:
         self._loop = loop
         self._location_queue = location_queue
@@ -79,7 +80,17 @@ class MQTTService:
     ) -> None:
         try:
             raw = json.loads(message.payload.decode("utf-8"))
-            location = {"lat": float(raw["lat"]), "lon": float(raw["lon"])}
+            trip_id = raw["trip_id"]
+            sequence = raw["sequence"]
+            if type(sequence) is not int or sequence < 0:
+                raise ValueError("Sequence must be a non-negative integer")
+            lat, lon = float(raw["lat"]), float(raw["lon"])
+            if not isinstance(trip_id, str) or not trip_id.strip():
+                raise ValueError("Missing trip identity")
+            if not (math.isfinite(lat) and math.isfinite(lon)
+                    and -90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError("Invalid coordinates")
+            location: Telemetry = {"trip_id": trip_id, "sequence": sequence, "lat": lat, "lon": lon}
         except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
             logger.warning("Ignoring invalid MQTT location payload")
             return

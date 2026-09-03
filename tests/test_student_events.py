@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.routes import create_router
-from app.entities.status import StudentStatus
+from app.entities.status import StudentStatus, TripStatus
 from app.mocks.students import STUDENT_DEFINITIONS
 from app.services.trips import TripController, build_trip
 from app.websockets.manager import WebSocketManager
@@ -54,8 +54,26 @@ async def test_subscription_snapshot_cannot_race_with_boarding():
     controller, _ = make_trip()
     async with controller.student_subscription("trip-a", "student-1") as student:
         assert student["status"] is StudentStatus.WAITING
-        telemetry = asyncio.create_task(controller._process_location(controller.route[0]))
+        telemetry = asyncio.create_task(controller._process_location({"trip_id": controller.active_trip_id, "sequence": 0, **controller.route[0]}))
         await asyncio.sleep(0)
         assert not telemetry.done()
     await telemetry
     assert controller.student_snapshot("trip-a", "student-1")["status"] is StudentStatus.ON_BUS
+
+
+def test_late_connection_to_failed_trip_receives_failure_without_gps():
+    controller, manager = make_trip()
+    controller.trips["trip-a"]["status"] = TripStatus.FAILED
+    controller.trips["trip-a"]["failure_reason"] = "TELEMETRY_TIMEOUT"
+    controller.active_trip_id = None
+    app = FastAPI()
+    app.include_router(create_router(controller, manager, "admin"))
+    with TestClient(app) as client:
+        path = "/trips/trip-a/students/student-1/location?parent_token=ana-parent-token"
+        with client.websocket_connect(path) as websocket:
+            assert websocket.receive_json()["status"] == "WAITING"
+            assert websocket.receive_json() == {
+                "type": "trip_status", "trip_id": "trip-a", "status": "FAILED",
+                "failure_reason": "TELEMETRY_TIMEOUT",
+            }
+    assert manager.connections == {}

@@ -14,6 +14,9 @@ class Settings(BaseModel):
     mqtt_port: int = Field(default=1883, ge=1, le=65535)
     admin_token: str = Field(default="demo-admin-token", min_length=1)
     simulation_interval_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    telemetry_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
+    websocket_queue_size: int = Field(default=128, ge=1)
+    websocket_send_timeout_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
     e2e_base_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8000")
 
     @classmethod

@@ -84,8 +84,8 @@ async def test_completed_trip_remains_queryable_and_next_trip_gets_new_id() -> N
     first = await controller.start()
     await cancel_publisher(controller)
 
-    for location in controller.route:
-        await controller._process_location(location)
+    for sequence, location in enumerate(controller.route):
+        await controller._process_location({"trip_id": controller.active_trip_id, "sequence": sequence, **location})
 
     completed = controller.snapshot(first["id"])
     assert completed["status"] == "COMPLETED"
@@ -103,8 +103,8 @@ async def test_pickups_control_trip_scoped_parent_location_windows() -> None:
     state = await controller.start()
     await cancel_publisher(controller)
 
-    for location in controller.route:
-        await controller._process_location(location)
+    for sequence, location in enumerate(controller.route):
+        await controller._process_location({"trip_id": controller.active_trip_id, "sequence": sequence, **location})
 
     trip_id = state["id"]
     recorder = controller.websockets
@@ -126,7 +126,7 @@ async def test_pickups_control_trip_scoped_parent_location_windows() -> None:
         }
         assert all(event["type"] == "location" for event in events[1:-1])
     count = len(recorder.events[ana_key])
-    await controller._process_location(controller.route[-1])
+    await controller._process_location({"trip_id": controller.active_trip_id, "sequence": len(controller.route) - 1, **controller.route[-1]})
     assert len(recorder.events[ana_key]) == count
 
 
@@ -174,3 +174,61 @@ def test_unknown_trip_returns_not_found() -> None:
     controller = make_controller()
     with pytest.raises(TripNotFound):
         controller.snapshot("missing")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sequences", [[0, 299, 301, 1200], [601, 1200], [1200]])
+async def test_gaps_cross_shared_pickups_without_replaying_gps(sequences, caplog) -> None:
+    controller = make_controller()
+    first = await controller.start()
+    try:
+        await cancel_publisher(controller)
+        for sequence in sequences:
+            await controller._process_location({
+                "trip_id": first["id"], "sequence": sequence, **controller.route[sequence],
+            })
+        completed = controller.snapshot(first["id"])
+        assert completed["status"] == TripStatus.COMPLETED
+        assert completed["current_location"] == controller.route[-1]
+        assert "skipped telemetry sequences" in caplog.text
+        for student in completed["students"].values():
+            events = controller.websockets.events[(first["id"], student["id"])]
+            assert events[0]["status"] == StudentStatus.ON_BUS
+            assert events[-1]["status"] == StudentStatus.DROPPED_OFF
+            assert [event["location"] for event in events[1:-1]] == [
+                controller.route[index] for index in sequences
+                if index >= student["pickup_route_index"]
+            ]
+        second = await controller.start()
+        assert second["id"] != first["id"]
+    finally:
+        await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_sequence_not_coordinate_equality_drives_progress() -> None:
+    controller = make_controller()
+    trip = await controller.start()
+    try:
+        await cancel_publisher(controller)
+        # Two distinct samples may have identical GPS, and precision may differ
+        # from the interpolated mock. Neither should block progress.
+        location = {"lat": -19.94, "lon": -43.93}
+        for sequence in (300, 301):
+            await controller._process_location({
+                "trip_id": trip["id"], "sequence": sequence, **location,
+            })
+        key = (trip["id"], "student-4")
+        assert controller.websockets.locations[key] == [location, location]
+        before = controller.snapshot(trip["id"])
+        event_count = len(controller.websockets.events[key])
+        progress = controller._last_progress
+        for sequence in (301, 300, 0, -1, len(controller.route), True, 302.0):
+            await controller._process_location({
+                "trip_id": trip["id"], "sequence": sequence, **controller.route[-1],
+            })
+        assert controller.snapshot(trip["id"]) == before
+        assert len(controller.websockets.events[key]) == event_count
+        assert controller._last_progress == progress
+    finally:
+        await controller.stop()

@@ -14,11 +14,15 @@ from app.websockets.manager import WebSocketManager
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings.from_env()
     mqtt = MQTTService(host=settings.mqtt_host, port=settings.mqtt_port)
-    websockets = WebSocketManager()
+    websockets = WebSocketManager(
+        queue_size=settings.websocket_queue_size,
+        send_timeout_seconds=settings.websocket_send_timeout_seconds,
+    )
     controller = TripController(
         mqtt,
         websockets,
         interval_seconds=settings.simulation_interval_seconds,
+        telemetry_timeout_seconds=settings.telemetry_timeout_seconds,
     )
 
     @asynccontextmanager
@@ -36,7 +40,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except asyncio.CancelledError:
                     pass
             finally:
-                mqtt.stop()
+                try:
+                    await websockets.stop()
+                finally:
+                    mqtt.stop()
 
     app = FastAPI(title="School Bus Live Tracking MVP", lifespan=lifespan)
     app.include_router(create_router(controller, websockets, settings.admin_token))

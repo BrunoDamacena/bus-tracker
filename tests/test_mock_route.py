@@ -1,6 +1,8 @@
+import json
+
 import pytest
 
-from app.mocks.route import MOCK_ROUTE, interpolate_route
+from app.mocks.route import MOCK_ROUTE, interpolate_route, simulate_trip
 
 
 def test_interpolate_route_has_expected_size_and_endpoints() -> None:
@@ -21,3 +23,18 @@ def test_interpolate_route_generates_linear_points() -> None:
 def test_interpolate_route_rejects_non_positive_steps() -> None:
     with pytest.raises(ValueError):
         interpolate_route(MOCK_ROUTE, steps_per_segment=0)
+
+
+@pytest.mark.asyncio
+async def test_simulator_publishes_trip_scoped_monotonic_sequences(monkeypatch):
+    async def no_delay(seconds):
+        pass
+
+    monkeypatch.setattr("app.mocks.route.asyncio.sleep", no_delay)
+    published = []
+    await simulate_trip(lambda topic, payload: published.append((topic, json.loads(payload))),
+                        MOCK_ROUTE, trip_id="trip-test")
+    assert published == [
+        ("bus/1/location", {"trip_id": "trip-test", "sequence": index, **location})
+        for index, location in enumerate(MOCK_ROUTE)
+    ]

@@ -10,3 +10,4 @@ class StudentStatus(str, Enum):
 class TripStatus(str, Enum):
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
+    FAILED = "FAILED"

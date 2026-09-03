@@ -59,9 +59,14 @@ Copy `.env.example` to `.env` and adjust as needed. The application and E2E veri
 | `MQTT_PORT` | `1883` | Broker port (does not change Docker's published port) |
 | `ADMIN_TOKEN` | `demo-admin-token` | Token used by admin HTTP endpoints and the verifier |
 | `SIMULATION_INTERVAL_SECONDS` | `1` | Normal interval between GPS updates |
+| `TELEMETRY_TIMEOUT_SECONDS` | `10` | Maximum time without accepted GPS progress, including startup |
+| `WEBSOCKET_QUEUE_SIZE` | `128` | Maximum pending events per WebSocket connection |
+| `WEBSOCKET_SEND_TIMEOUT_SECONDS` | `5` | Timeout for each WebSocket send, accept, or close |
 | `E2E_BASE_URL` | `http://127.0.0.1:8000` | API URL used by the verifier, not Uvicorn's bind address |
 
 `.env` is ignored by Git. Use your configured admin token instead of the demo token in the examples below.
+
+Keep the telemetry timeout above the simulation interval and the simulator's minimum one-second startup delay, with room for broker/network delays. The E2E environment can keep the default timeout while speeding up publishing.
 
 ## Use the API
 
@@ -138,6 +143,34 @@ curl -X POST -H "X-Admin-Token: demo-admin-token" http://localhost:8000/trips
 ```
 
 Each trip receives a new UUID. Completed trips remain queryable in memory until the application restarts. Because the demo has one bus and one MQTT topic, overlapping active trips return `409 Conflict`.
+
+### Telemetry identity and failures
+
+MQTT messages require the active trip ID and a non-negative integer `sequence` (the zero-based interpolated mock-route index). Messages without these fields or from another trip are ignored:
+
+```json
+{"trip_id":"<returned-trip-id>","sequence":0,"lat":-19.9568,"lon":-43.9155}
+```
+
+Publishing errors, telemetry-processing errors, or a lack of accepted GPS progress mark the trip `FAILED`. `GET /trips/{trip_id}` includes `failure_reason`: `PUBLISH_FAILED`, `TELEMETRY_PROCESSING_FAILED`, or `TELEMETRY_TIMEOUT` (otherwise `null`). The simulator is cancelled and another trip can start once MQTT is available. The failed trip retains its last location and student states: a tracking failure does not mean a child was dropped off.
+
+Connected parents receive a failure event without GPS or other students' information:
+
+```json
+{"type":"trip_status","trip_id":"<returned-trip-id>","status":"FAILED","failure_reason":"TELEMETRY_TIMEOUT"}
+```
+
+Late connections to failed trips receive their student's current status followed by this failure event. Connections remain open. Normal completion still sends the final location and `DROPPED_OFF`; it does not add a `trip_status` event.
+
+Newer sequences advance the trip even when intermediate messages are missing. Gaps are logged; duplicate, older and out-of-route sequences are ignored without refreshing the timeout. Coordinates no longer need to equal the predefined mock point exactly.
+
+Crossing a pickup applies `ON_BUS` before broadcasting the received location, including for students sharing that stop. Receiving the final sequence (`1200` for the default route) broadcasts the final location, then sends `DROPPED_OFF` and completes the trip. Missing positions are never invented or replayed. If the final message never arrives, the telemetry timeout still fails the trip. Boarding based on sequence is a simulation rule, not proof of real-world boarding. HTTP and WebSocket location formats are unchanged.
+
+Each WebSocket has its own bounded FIFO queue and sender task. State updates only enqueue events; network sends, handshakes and closes occur outside the trip-state lock. Initial status, boarding, locations and drop-off retain their order. Late failure snapshots use the same queue.
+
+A full queue or failed/timed-out send disconnects only that client (close code `1013` when the close handshake can be delivered). Other clients and telemetry processing continue. Reconnect to obtain current status and future eligible GPS updates; there is no replay of missed events. Normal drop-off does not close the connection. Sender tasks are cleaned up on disconnect and application shutdown.
+
+There is no automatic trip resumption or recovery across process restarts. Trip history and the incoming telemetry queue remain in memory without retention/backpressure limits; per-client delivery queues are bounded.
 
 ### Endpoints
 
