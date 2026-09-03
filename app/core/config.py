@@ -1,0 +1,27 @@
+import os
+from pathlib import Path
+
+from dotenv import dotenv_values
+from pydantic import AnyHttpUrl, BaseModel, Field
+
+
+# The topic is part of the telemetry contract, not a deployment setting.
+MQTT_TOPIC = "bus/1/location"
+
+
+class Settings(BaseModel):
+    mqtt_host: str = Field(default="localhost", min_length=1)
+    mqtt_port: int = Field(default=1883, ge=1, le=65535)
+    admin_token: str = Field(default="demo-admin-token", min_length=1)
+    simulation_interval_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    e2e_base_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8000")
+
+    @classmethod
+    def from_env(cls, env_file: Path | None = None) -> "Settings":
+        path = env_file if env_file is not None else Path(__file__).resolve().parents[2] / ".env"
+        values = {**dotenv_values(path), **os.environ}
+        return cls.model_validate({
+            name: values[name.upper()]
+            for name in cls.model_fields
+            if name.upper() in values
+        })
