@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 import app.main as application
@@ -10,6 +11,7 @@ class StubMQTT:
         self.port = port
         self.is_connected = False
         self.stopped = False
+        self.dispatched: list[tuple[str, str]] = []
 
     def start(self, loop, location_queue) -> None:
         self.is_connected = True
@@ -18,8 +20,8 @@ class StubMQTT:
         self.stopped = True
         self.is_connected = False
 
-    def publish(self, topic: str, payload: str) -> None:
-        raise AssertionError("The delayed simulator should be cancelled at shutdown")
+    def dispatch_trip(self, bus_id: str, trip_id: str) -> None:
+        self.dispatched.append((bus_id, trip_id))
 
 
 ADMIN_HEADERS = {"X-Admin-Token": "demo-admin-token"}
@@ -100,15 +102,27 @@ def test_configured_mqtt_and_admin_token_are_used(monkeypatch) -> None:
     assert services[0].port == 1884
 
 
-def test_configured_interval_is_wired_to_the_controller(monkeypatch) -> None:
-    intervals = []
-    original_controller = application.TripController
+def test_each_bus_gets_its_own_trip_and_assignment(monkeypatch) -> None:
+    services: list[StubMQTT] = []
 
-    def new_controller(*args, **kwargs):
-        intervals.append(kwargs["interval_seconds"])
-        return original_controller(*args, **kwargs)
+    def new_mqtt(**kwargs):
+        services.append(StubMQTT(**kwargs))
+        return services[-1]
 
-    monkeypatch.setattr(application, "TripController", new_controller)
-    application.create_app(Settings(simulation_interval_seconds=0.01))
-    application.create_app(Settings(simulation_interval_seconds=5))
-    assert intervals == [0.01, 5]
+    monkeypatch.setattr(application, "MQTTService", new_mqtt)
+    with TestClient(application.create_app(Settings())) as client:
+        default = client.post("/trips", headers=ADMIN_HEADERS)
+        other = client.post("/trips", headers=ADMIN_HEADERS, json={"bus_id": "bus-2"})
+        assert (default.status_code, other.status_code) == (201, 201)
+        assert default.json()["bus_id"] == "bus-1" and other.json()["bus_id"] == "bus-2"
+        assert default.json()["id"] != other.json()["id"]
+        assert client.post("/trips", headers=ADMIN_HEADERS, json={"bus_id": "bus-2"}).status_code == 409
+        assert services[0].dispatched == [("bus-1", default.json()["id"]), ("bus-2", other.json()["id"])]
+
+
+@pytest.mark.parametrize("bus_id", ["", "bus/1", "bus/#", "+", "a b", "x" * 65])
+def test_bus_ids_that_could_alter_the_topic_are_rejected(monkeypatch, bus_id) -> None:
+    monkeypatch.setattr(application, "MQTTService", StubMQTT)
+    with TestClient(application.create_app(Settings())) as client:
+        response = client.post("/trips", headers=ADMIN_HEADERS, json={"bus_id": bus_id})
+        assert response.status_code == 422

@@ -1,4 +1,7 @@
-"""Run with ``python -m scripts.verify_e2e`` while broker and API are running."""
+"""Run with ``python -m scripts.verify_e2e`` while broker, API and simulator are running.
+
+The simulator is a separate process (``python -m app.simulation.device --bus-id bus-1 --bus-id bus-2``).
+"""
 
 import asyncio
 import json
@@ -28,10 +31,11 @@ async def receive_student_events(websocket, student_id: str) -> list[dict]:
 
 
 async def receive_trip(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient, bus_id: str = "bus-1"
 ) -> tuple[str, list[dict], list[dict]]:
-    started = await client.post("/trips")
+    started = await client.post("/trips", json={"bus_id": bus_id})
     started.raise_for_status()
+    assert started.json()["bus_id"] == bus_id
     trip_id = started.json()["id"]
     ws_scheme = "wss" if client.base_url.scheme == "https" else "ws"
     ws_base_url = str(client.base_url.copy_with(scheme=ws_scheme)).rstrip("/")
@@ -45,7 +49,7 @@ async def receive_trip(
         "?parent_token=diego-parent-token"
     )
     try:
-        assert (await client.post("/trips")).status_code == 409
+        assert (await client.post("/trips", json={"bus_id": bus_id})).status_code == 409
         # A parent waiting at a later pickup legitimately receives no GPS yet.
         timeout = max(30, 1201 * Settings.from_env().simulation_interval_seconds + 30)
         ana_messages, diego_messages = await asyncio.wait_for(
@@ -85,6 +89,18 @@ async def main() -> None:
 
         assert trip_ids[0] != trip_ids[1]
         assert (await client.get(f"/trips/{trip_ids[0]}")).status_code == 200
+
+        # Two buses drive at the same time without interfering with each other.
+        runs = await asyncio.gather(
+            receive_trip(client, "bus-1"), receive_trip(client, "bus-2")
+        )
+        assert runs[0][0] != runs[1][0]
+        for trip_id, ana_locations, diego_locations in runs:
+            assert ana_locations == route
+            assert diego_locations == route[STEPS_PER_SEGMENT:]
+            completed = (await client.get(f"/trips/{trip_id}")).json()
+            assert completed["status"] == "COMPLETED"
+        print(f"concurrent: trips {runs[0][0]} (bus-1) and {runs[1][0]} (bus-2) completed")
 
 
 if __name__ == "__main__":

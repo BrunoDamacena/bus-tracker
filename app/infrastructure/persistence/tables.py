@@ -17,6 +17,7 @@ class TripRow(Base):
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
+    bus_id: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     failure_reason: Mapped[str | None] = mapped_column(Text)
     current_lat: Mapped[float | None] = mapped_column(Float)

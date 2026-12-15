@@ -5,11 +5,13 @@ from app.domain.events import StudentEvent
 from app.domain.models import StudentDefinition, TripState
 
 
-class TelemetryPublisher(Protocol):
+class BusDispatcher(Protocol):
+    """Tells a bus which trip it is driving; the bus then reports telemetry for it."""
+
     @property
     def is_connected(self) -> bool: ...
 
-    def publish(self, topic: str, payload: str) -> None: ...
+    def dispatch_trip(self, bus_id: str, trip_id: str) -> None: ...
 
 
 class StudentEventBroadcaster(Protocol):

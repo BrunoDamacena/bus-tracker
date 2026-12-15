@@ -33,7 +33,7 @@ async def repository():
 
 @pytest.mark.asyncio
 async def test_round_trip_preserves_state_and_hashes_tokens(repository) -> None:
-    trip = build_trip("trip-1", STUDENT_DEFINITIONS)
+    trip = build_trip("trip-1", STUDENT_DEFINITIONS, "bus-7")
     trip["current_location"] = {"lat": -19.9, "lon": -43.9}
     trip["students"]["student-1"]["status"] = StudentStatus.ON_BUS
 
@@ -43,6 +43,7 @@ async def test_round_trip_preserves_state_and_hashes_tokens(repository) -> None:
     assert stored is not None
     loaded, definitions = stored
     assert loaded == trip
+    assert loaded["bus_id"] == "bus-7"
     assert {d["id"] for d in definitions} == {d["id"] for d in STUDENT_DEFINITIONS}
     async with repository.engine.connect() as connection:
         tokens = (await connection.execute(text("SELECT parent_token_hash FROM trip_students"))).scalars()
@@ -87,7 +88,7 @@ async def test_restart_reconciliation_fails_only_in_progress_trips(repository) -
 class _Mqtt:
     is_connected = True
 
-    def publish(self, topic: str, payload: str) -> None:
+    def dispatch_trip(self, bus_id: str, trip_id: str) -> None:
         pass
 
 
@@ -99,7 +100,7 @@ class _Sockets:
 @pytest.mark.asyncio
 async def test_history_survives_a_new_controller(repository) -> None:
     """A fresh process (new controller) serves a trip persisted by the old one."""
-    first = TripController(_Mqtt(), _Sockets(), interval_seconds=60, repository=repository)
+    first = TripController(_Mqtt(), _Sockets(), repository=repository)
     trip = await first.start()
     await first.stop()
 

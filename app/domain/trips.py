@@ -1,12 +1,16 @@
 """Pure trip rules: no I/O, no asyncio, no locks. Unit-testable in isolation."""
+from app.domain.buses import DEFAULT_BUS_ID
 from app.domain.events import StudentEvent, location_event, status_event
 from app.domain.models import Location, StudentDefinition, TripState
 from app.domain.status import StudentStatus, TripStatus
 
 
-def build_trip(trip_id: str, definitions: tuple[StudentDefinition, ...]) -> TripState:
+def build_trip(
+    trip_id: str, definitions: tuple[StudentDefinition, ...], bus_id: str = DEFAULT_BUS_ID
+) -> TripState:
     return {
         "id": trip_id,
+        "bus_id": bus_id,
         "status": TripStatus.IN_PROGRESS,
         "failure_reason": None,
         "current_location": None,

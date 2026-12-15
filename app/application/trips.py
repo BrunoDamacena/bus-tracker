@@ -2,13 +2,15 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from uuid import uuid4
 
 from app.application.ports import (
+    BusDispatcher,
     StudentEventBroadcaster,
-    TelemetryPublisher,
     TripRepository,
 )
+from app.domain.buses import DEFAULT_BUS_ID
 from app.domain.errors import BrokerUnavailable, StudentNotFound, TripInProgress, TripNotFound
 from app.domain.events import trip_status_event
 from app.domain.models import StudentDefinition, StudentState, Telemetry, TripState
@@ -18,17 +20,26 @@ from app.domain.trips import apply_location, build_trip
 from app.infrastructure.persistence.memory import InMemoryTripRepository
 from app.simulation.roster import STUDENT_DEFINITIONS
 from app.simulation.route import MOCK_ROUTE, STEPS_PER_SEGMENT, interpolate_route
-from app.simulation.simulator import simulate_trip
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ActiveTrip:
+    """Live bookkeeping for the one trip a bus is currently driving."""
+
+    trip_id: str
+    bus_id: str
+    last_progress: float
+    expected_index: int = 0
+    timeout_task: asyncio.Task[None] | None = None
 
 
 class TripController:
     def __init__(
         self,
-        mqtt_service: TelemetryPublisher,
+        bus_dispatcher: BusDispatcher,
         websocket_manager: StudentEventBroadcaster,
-        interval_seconds: float = 1.0,
         telemetry_timeout_seconds: float = 10.0,
         repository: TripRepository | None = None,
         persistence_timeout_seconds: float = 2.0,
@@ -36,19 +47,15 @@ class TripController:
         self.repository: TripRepository = repository or InMemoryTripRepository()
         self.persistence_timeout_seconds = persistence_timeout_seconds
         self.startup_timeout_seconds = 15.0  # fail fast if the database is unreachable at boot
-        self.mqtt = mqtt_service
+        self.dispatcher = bus_dispatcher
         self.websockets = websocket_manager
-        self.interval_seconds = interval_seconds
         self.telemetry_timeout_seconds = telemetry_timeout_seconds
         self.route = interpolate_route(MOCK_ROUTE, STEPS_PER_SEGMENT)
         self.trips: dict[str, TripState] = {}
         self.trip_definitions: dict[str, tuple[StudentDefinition, ...]] = {}
-        self.active_trip_id: str | None = None
+        # One active trip per bus, keyed by bus id; buses run concurrently.
+        self.active: dict[str, ActiveTrip] = {}
         self.location_queue: asyncio.Queue[Telemetry] = asyncio.Queue()
-        self.simulation_task: asyncio.Task[None] | None = None
-        self.timeout_task: asyncio.Task[None] | None = None
-        self._last_progress = 0.0
-        self._expected_location_index = 0
         self._lock = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -57,31 +64,39 @@ class TripController:
         task.add_done_callback(self._tasks.discard)
         return task
 
+    def active_trip(self, trip_id: str) -> ActiveTrip | None:
+        return next((a for a in self.active.values() if a.trip_id == trip_id), None)
+
     async def start(
-        self, definitions: tuple[StudentDefinition, ...] = STUDENT_DEFINITIONS
+        self,
+        definitions: tuple[StudentDefinition, ...] = STUDENT_DEFINITIONS,
+        bus_id: str = DEFAULT_BUS_ID,
     ) -> TripState:
         async with self._lock:
-            if self.active_trip_id is not None:
-                raise TripInProgress("A trip is already in progress")
-            if not self.mqtt.is_connected:
+            if bus_id in self.active:
+                raise TripInProgress(f"Bus {bus_id} already has a trip in progress")
+            if not self.dispatcher.is_connected:
                 raise BrokerUnavailable("MQTT broker is not connected")
 
             trip_id = str(uuid4())
-            self.trips[trip_id] = build_trip(trip_id, definitions)
+            # Telemetry is processed under this same lock, so even an instant reply
+            # from the bus cannot overtake the registration below.
+            try:
+                self.dispatcher.dispatch_trip(bus_id, trip_id)
+            except Exception as error:
+                logger.exception("Could not dispatch trip %s to %s", trip_id, bus_id)
+                raise BrokerUnavailable("Could not dispatch the trip to the bus") from error
+
+            self.trips[trip_id] = build_trip(trip_id, definitions, bus_id)
             self.trip_definitions[trip_id] = definitions
-            self.active_trip_id = trip_id
-            self._expected_location_index = 0
-            self._drain_location_queue()
-            self._last_progress = asyncio.get_running_loop().time()
-            self.simulation_task = self._track_task(asyncio.create_task(
-                self._run_simulation(trip_id)
-            ))
-            self.timeout_task = self._track_task(asyncio.create_task(self._watch_telemetry(trip_id)))
+            active = ActiveTrip(trip_id, bus_id, asyncio.get_running_loop().time())
+            self.active[bus_id] = active
+            active.timeout_task = self._track_task(asyncio.create_task(self._watch_telemetry(active)))
             await self._persist(trip_id)
             return self.snapshot(trip_id)
 
     async def recover(self) -> None:
-        """Fail trips a previous process left IN_PROGRESS: their simulator died with it."""
+        """Fail trips a previous process left IN_PROGRESS: nothing is tracking them any more."""
         count = await asyncio.wait_for(
             self.repository.fail_interrupted(), timeout=self.startup_timeout_seconds
         )
@@ -116,60 +131,51 @@ class TripController:
     async def stop(self) -> None:
         async with self._lock:
             tasks = list(self._tasks)
-            self.simulation_task = None
-            self.timeout_task = None
             for task in tasks:
                 task.cancel()
         # Never await a task under the lock: its failure cleanup may need it.
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _run_simulation(self, trip_id: str) -> None:
-        try:
-            await simulate_trip(
-                self.mqtt.publish, self.route, self.interval_seconds, trip_id=trip_id
-            )
-        except Exception:
-            logger.exception("Simulation failed for trip %s", trip_id)
-            await self._fail_trip(trip_id, "PUBLISH_FAILED")
-
-    async def _watch_telemetry(self, trip_id: str) -> None:
-        while self.active_trip_id == trip_id:
-            remaining = (self._last_progress + self.telemetry_timeout_seconds
+    async def _watch_telemetry(self, active: ActiveTrip) -> None:
+        while self.active.get(active.bus_id) is active:
+            remaining = (active.last_progress + self.telemetry_timeout_seconds
                          - asyncio.get_running_loop().time())
             if remaining > 0:
                 await asyncio.sleep(remaining)
             else:
-                await self._fail_trip(trip_id, "TELEMETRY_TIMEOUT", check_timeout=True)
+                await self._fail_trip(active.trip_id, "TELEMETRY_TIMEOUT", check_timeout=True)
                 return
 
     async def _fail_trip(
         self, trip_id: str, reason: str, *, check_timeout: bool = False
     ) -> None:
         async with self._lock:
-            if self.active_trip_id != trip_id:
+            active = self.active_trip(trip_id)
+            if active is None:
                 return
             if check_timeout and (
-                asyncio.get_running_loop().time() - self._last_progress
+                asyncio.get_running_loop().time() - active.last_progress
                 < self.telemetry_timeout_seconds
             ):
                 # Progress may have arrived while waiting for the state lock.
-                self.timeout_task = self._track_task(asyncio.create_task(self._watch_telemetry(trip_id)))
+                active.timeout_task = self._track_task(
+                    asyncio.create_task(self._watch_telemetry(active))
+                )
                 return
             trip = self.trips[trip_id]
             trip["status"] = TripStatus.FAILED
             trip["failure_reason"] = reason
-            tasks = [task for task in (self.simulation_task, self.timeout_task)
+            tasks = [task for task in (active.timeout_task,)
                      if task is not None and task is not asyncio.current_task()]
             for task in tasks:
                 task.cancel()
-            self.active_trip_id = None
+            del self.active[active.bus_id]
             event = trip_status_event(trip_id, TripStatus.FAILED, reason)
             student_ids = list(trip["students"])
             await self._persist(trip_id)
         await asyncio.gather(*tasks, return_exceptions=True)
         logger.warning("Trip %s failed: %s", trip_id, reason)
-        # Failure notification must not keep the bus occupied. Slow-client
-        # isolation for ordinary broadcasts is a separate follow-up.
+        # Failure notification must not keep the bus occupied; each send is time-boxed.
         for student_id in student_ids:
             try:
                 await asyncio.wait_for(
@@ -183,6 +189,7 @@ class TripController:
         location = trip["current_location"]
         return {
             "id": trip["id"],
+            "bus_id": trip["bus_id"],
             "status": trip["status"],
             "failure_reason": trip["failure_reason"],
             "current_location": location.copy() if location else None,
@@ -235,33 +242,35 @@ class TripController:
 
     async def _process_location(self, telemetry: Telemetry) -> None:
         async with self._lock:
-            if self.active_trip_id is None or telemetry["trip_id"] != self.active_trip_id:
+            active = self.active_trip(telemetry["trip_id"])
+            # A bus may only report on its own current trip.
+            if active is None or telemetry["bus_id"] != active.bus_id:
                 return
 
             location = {"lat": telemetry["lat"], "lon": telemetry["lon"]}
             route_index = telemetry["sequence"]
             if (type(route_index) is not int
-                    or not self._expected_location_index <= route_index < len(self.route)):
+                    or not active.expected_index <= route_index < len(self.route)):
                 return
 
-            trip_id = self.active_trip_id
-            if route_index > self._expected_location_index:
+            trip_id = active.trip_id
+            if route_index > active.expected_index:
                 logger.warning("Trip %s skipped telemetry sequences %s through %s",
-                               trip_id, self._expected_location_index, route_index - 1)
+                               trip_id, active.expected_index, route_index - 1)
             trip = self.trips[trip_id]
-            self._last_progress = asyncio.get_running_loop().time()
+            active.last_progress = asyncio.get_running_loop().time()
 
             emitted = apply_location(trip, route_index, location)
             for student_id, event in emitted:
                 await self.websockets.broadcast((trip_id, student_id), event)
 
-            self._expected_location_index = route_index + 1
-            completed = self._expected_location_index == len(self.route)
+            active.expected_index = route_index + 1
+            completed = active.expected_index == len(self.route)
             if completed:
                 trip["status"] = TripStatus.COMPLETED
-                self.active_trip_id = None
-                if self.timeout_task is not None:
-                    self.timeout_task.cancel()
+                del self.active[active.bus_id]
+                if active.timeout_task is not None:
+                    active.timeout_task.cancel()
             if completed or any(event["type"] == "student_status" for _, event in emitted):
                 await self._persist(trip_id)
 
@@ -270,11 +279,3 @@ class TripController:
         if trip is None:
             raise TripNotFound("Trip not found")
         return trip
-
-    def _drain_location_queue(self) -> None:
-        while True:
-            try:
-                self.location_queue.get_nowait()
-                self.location_queue.task_done()
-            except asyncio.QueueEmpty:
-                return
