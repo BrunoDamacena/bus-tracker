@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bus
+          POSTGRES_PASSWORD: bus
+          POSTGRES_DB: bus_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bus -d bus_test"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://bus:bus@localhost:5432/bus_test
+      TEST_DATABASE_URL: postgresql://bus:bus@localhost:5432/bus_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: mypy
+      - name: Apply migrations
+        run: alembic upgrade head
+      - name: Verify models match migrations
+        run: alembic check
+      - run: pytest -q
