@@ -6,7 +6,9 @@ A backend that streams a school bus's GPS position to parents in real time, **on
 
 ```mermaid
 flowchart LR
-    Bus["Mock bus<br/>(simulator)"] -- "GPS JSON<br/>trip_id + sequence" --> MQ[("Mosquitto<br/>MQTT")]
+    Bus["Bus device<br/>(simulated, separate process)"] -- "bus/{id}/location<br/>trip_id + sequence" --> MQ[("Mosquitto<br/>MQTT")]
+    TC -- "bus/{id}/trip<br/>assignment" --> MQ
+    MQ -- "trip assignment" --> Bus
     MQ -- "paho thread" --> Bridge["MQTT bridge<br/>call_soon_threadsafe"]
     Bridge --> Q["telemetry queue"]
     Q --> TC["TripController<br/>(lock + state machine)"]
@@ -25,6 +27,7 @@ flowchart LR
 - **Slow-client isolation.** Every WebSocket has its own bounded FIFO queue and sender task. A full queue or a stalled send disconnects only that client (close code `1013`); telemetry processing and other parents never wait on it.
 - **Explicit failure modes.** Publish errors, processing errors and telemetry silence fail the trip with a machine-readable `failure_reason`, and parents are told. A tracking failure never claims a child was dropped off.
 - **Ordering and idempotence.** Telemetry carries a per-trip `sequence`; duplicates, stale and out-of-range messages are dropped, gaps are logged but never invented.
+- **Many buses at once.** One active trip per bus, keyed by `bus_id`; topics are per bus (`bus/{id}/location`), and a bus can only report on its own trip. The bus simulator is a separate process that talks to the API only through the broker, exactly as a real device would.
 - **Authorization by scope.** Admin and parent credentials are separate; a parent only ever sees their own student, and only during that student's on-board window.
 - **Persistence without hurting the hot path.** PostgreSQL (SQLAlchemy 2 async, asyncpg, Alembic migrations) behind a repository port. See [design decisions](#design-decisions).
 - **Layered, testable code.** Pure domain rules, a ports-and-adapters application layer, and a composition root. 90+ tests, strict mypy, ruff, CI with a real Postgres.
@@ -33,7 +36,7 @@ flowchart LR
 
 Requires Python 3.11+ and Docker.
 
-**Everything in containers** (broker, database, migrations, API):
+**Everything in containers** (broker, database, migrations, API, and two simulated buses):
 
 ```bash
 docker compose --profile app up --build
@@ -48,6 +51,8 @@ pip install -r requirements-dev.txt
 cp .env.example .env                    # set POSTGRES_PORT if 5432 is taken, and match DATABASE_URL
 alembic upgrade head
 uvicorn app.main:app --reload
+# in another terminal: the simulated buses (the API only starts trips; buses drive them)
+python -m app.simulation.device --bus-id bus-1 --bus-id bus-2
 ```
 
 Leave `DATABASE_URL` unset to run without a database: trips are then kept in memory only.
@@ -79,7 +84,7 @@ app/
 │   ├── websockets.py        #   per-client bounded queues
 │   └── persistence/         #   tables.py, postgres.py (SQLAlchemy), memory.py (fake/default)
 ├── api/                     # HTTP + WebSocket routes, request schemas, error mapping
-└── simulation/              # Demo route, student roster, mock bus publisher
+└── simulation/              # Demo route and roster, plus device.py: the simulated buses (own process)
 migrations/                  # Alembic
 tests/                       # Unit tests (fakes) + integration/ (Postgres)
 scripts/verify_e2e.py        # Full MQTT -> WebSocket check against a running stack
@@ -93,7 +98,7 @@ Dependencies point inward: `domain` imports nothing from the project; `applicati
 
 **Persistence is best-effort and bounded, after startup.** Saves have a timeout and log on failure; once the API is running, a database outage degrades durability, not live tracking. Startup itself fails fast if the database is unreachable (compose only starts the API after migrations succeed).
 
-**Restart reconciliation.** The simulator lives in the API process, so a trip left `IN_PROGRESS` by a dead process can never progress. On startup those rows are marked `FAILED` / `INTERRUPTED`. Persisted trips are loaded read-through into memory on first access, so the existing synchronous accessors keep working.
+**Restart reconciliation.** Active-trip tracking (timeouts, expected sequence) lives in the API process, so a trip left `IN_PROGRESS` by a dead process can never be tracked again. On startup those rows are marked `FAILED` / `INTERRUPTED`. Persisted trips are loaded read-through into memory on first access, so the existing synchronous accessors keep working.
 
 **Credentials at rest.** Parent tokens are stored as SHA-256 digests (they are high-entropy bearer tokens, so a slow KDF adds nothing) and compared in constant time.
 
@@ -101,7 +106,9 @@ Dependencies point inward: `domain` imports nothing from the project; `applicati
 
 **Pure rules, thin controller.** `apply_location` decides who boards, who sees a location and who is dropped off, and returns the events to emit. The controller owns concurrency; the rules are plain synchronous functions with their own unit tests.
 
-**Known limits.** One bus and one topic (overlapping trips return `409`); the incoming telemetry queue is unbounded; tokens are demo-grade, not a production auth system.
+**Trip assignment over MQTT.** Starting a trip publishes `{trip_id}` (QoS 1) to `bus/{bus_id}/trip`; the bus then reports against that trip. If nothing answers, the trip fails explicitly with `TELEMETRY_TIMEOUT`. Telemetry is processed under the same lock that registers the trip, so a fast reply cannot overtake registration.
+
+**Known limits.** Every bus follows the same demo route and roster for now (a domain model comes next); a second trip on the *same* bus returns `409`; the incoming telemetry queue is unbounded; tokens are demo-grade, not a production auth system.
 
 ## Configuration
 
@@ -112,7 +119,7 @@ Copy `.env.example` to `.env`. Shell variables take precedence. Restart the API 
 | `DATABASE_URL` | unset | PostgreSQL URL (`postgresql://…`). Unset keeps trips in memory only |
 | `MQTT_HOST` / `MQTT_PORT` | `localhost` / `1883` | Broker (`mosquitto` inside compose) |
 | `ADMIN_TOKEN` | `demo-admin-token` | Admin endpoints and the verifier |
-| `SIMULATION_INTERVAL_SECONDS` | `1` | Interval between GPS updates |
+| `SIMULATION_INTERVAL_SECONDS` | `1` | Interval between GPS updates (read by the simulator process) |
 | `TELEMETRY_TIMEOUT_SECONDS` | `10` | Max time without accepted GPS progress, including startup |
 | `WEBSOCKET_QUEUE_SIZE` | `128` | Pending events per WebSocket connection |
 | `WEBSOCKET_SEND_TIMEOUT_SECONDS` | `5` | Timeout for each WebSocket send, accept or close |
@@ -137,14 +144,14 @@ alembic upgrade head && pytest -q
 
 The integration tests truncate `trips`, so point them at a test database, not one you care about.
 
-**End-to-end** (real broker, real API, two full trips, overlapping-trip protection, separate parent windows). Use the fast interval so a trip takes seconds instead of 20 minutes:
+**End-to-end** (real broker, API and simulator; two sequential trips, then two buses driving concurrently; overlapping-trip protection per bus; separate parent windows). Use the fast interval so a trip takes seconds instead of 20 minutes:
 
 ```bash
 SIMULATION_INTERVAL_SECONDS=0.01 docker compose --profile app up --build -d
 python -m scripts.verify_e2e
 ```
 
-Or against a host-run API: `uvicorn app.main:app --env-file .env.e2e` (copy `.env.e2e.example`), then the same verifier.
+Or against host processes: start the API, then the simulator with the fast interval (`SIMULATION_INTERVAL_SECONDS=0.01 python -m app.simulation.device --bus-id bus-1 --bus-id bus-2`), then the same verifier.
 
 CI (`.github/workflows/ci.yml`) runs ruff, mypy, migrations, an `alembic check` that models match migrations, and the full suite against a Postgres service.
 

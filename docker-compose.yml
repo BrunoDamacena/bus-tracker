@@ -34,6 +34,18 @@ services:
       postgres:
         condition: service_healthy
 
+  simulator:
+    profiles: ["app"]
+    build: .
+    command: ["python", "-m", "app.simulation.device", "--bus-id", "bus-1", "--bus-id", "bus-2"]
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mosquitto
+      SIMULATION_INTERVAL_SECONDS: ${SIMULATION_INTERVAL_SECONDS:-1}
+    depends_on:
+      mosquitto:
+        condition: service_started
+
   api:
     profiles: ["app"]
     build: .
@@ -43,7 +55,6 @@ services:
       DATABASE_URL: postgresql://bus:bus@postgres:5432/bus
       MQTT_HOST: mosquitto
       ADMIN_TOKEN: ${ADMIN_TOKEN:-demo-admin-token}
-      SIMULATION_INTERVAL_SECONDS: ${SIMULATION_INTERVAL_SECONDS:-1}
     depends_on:
       migrate:
         condition: service_completed_successfully

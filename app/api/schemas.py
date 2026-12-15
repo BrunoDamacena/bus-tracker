@@ -2,6 +2,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
+from app.domain.buses import BUS_ID_PATTERN, DEFAULT_BUS_ID
 from app.simulation.route import MOCK_ROUTE
 
 
@@ -13,4 +14,6 @@ class StudentInput(BaseModel):
 
 
 class StartTripRequest(BaseModel):
-    students: Annotated[list[StudentInput], Field(min_length=1)]
+    bus_id: str = Field(default=DEFAULT_BUS_ID, pattern=BUS_ID_PATTERN)
+    # Omit to use the ten-student demo roster.
+    students: Annotated[list[StudentInput], Field(min_length=1)] | None = None

@@ -8,6 +8,7 @@ Location = dict[str, float]
 
 
 class Telemetry(TypedDict):
+    bus_id: str
     trip_id: str
     sequence: int
     lat: float
@@ -32,6 +33,7 @@ class StudentState(TypedDict):
 
 class TripState(TypedDict):
     id: str
+    bus_id: str
     status: TripStatus
     failure_reason: str | None
     current_location: Location | None

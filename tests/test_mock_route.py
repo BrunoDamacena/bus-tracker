@@ -34,8 +34,8 @@ async def test_simulator_publishes_trip_scoped_monotonic_sequences(monkeypatch):
     monkeypatch.setattr("app.simulation.simulator.asyncio.sleep", no_delay)
     published = []
     await simulate_trip(lambda topic, payload: published.append((topic, json.loads(payload))),
-                        MOCK_ROUTE, trip_id="trip-test")
+                        MOCK_ROUTE, trip_id="trip-test", bus_id="bus-9")
     assert published == [
-        ("bus/1/location", {"trip_id": "trip-test", "sequence": index, **location})
+        ("bus/bus-9/location", {"trip_id": "trip-test", "sequence": index, **location})
         for index, location in enumerate(MOCK_ROUTE)
     ]

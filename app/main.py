@@ -28,7 +28,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     controller = TripController(
         mqtt,
         websockets,
-        interval_seconds=settings.simulation_interval_seconds,
         telemetry_timeout_seconds=settings.telemetry_timeout_seconds,
         repository=repository,
     )

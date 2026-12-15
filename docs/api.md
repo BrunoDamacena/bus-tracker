@@ -22,6 +22,8 @@ curl -X POST -H "X-Admin-Token: demo-admin-token" \
   http://localhost:8000/trips
 ```
 
+The trip runs on bus `bus-1` unless the body names another: `{"bus_id": "bus-2"}` (letters, digits, `_` and `-`, up to 64 characters). Buses can have one trip each at the same time. A simulated bus must be running for the trip to receive GPS (`python -m app.simulation.device`); otherwise the trip fails with `TELEMETRY_TIMEOUT`.
+
 Connect the parent using that ID during the one-second startup window:
 
 ```text
@@ -72,17 +74,17 @@ After roughly 20 minutes, `GET /trips/{trip_id}` reports `COMPLETED`, and all st
 curl -X POST -H "X-Admin-Token: demo-admin-token" http://localhost:8000/trips
 ```
 
-Each trip receives a new UUID. Trips are persisted to PostgreSQL (when `DATABASE_URL` is set) and remain queryable across restarts; without a database they live in memory until the process exits. Because the demo has one bus and one MQTT topic, overlapping active trips return `409 Conflict`.
+Each trip receives a new UUID. Trips are persisted to PostgreSQL (when `DATABASE_URL` is set) and remain queryable across restarts; without a database they live in memory until the process exits. A bus can drive only one trip at a time: starting a second trip on a bus that already has one returns `409 Conflict`, while other buses are unaffected.
 
 ## Telemetry identity and failures
 
-MQTT messages require the active trip ID and a non-negative integer `sequence` (the zero-based interpolated mock-route index). Messages without these fields or from another trip are ignored:
+Starting a trip publishes the assignment `{"trip_id": "<id>"}` (QoS 1) to `bus/{bus_id}/trip`. The bus reports on `bus/{bus_id}/location`; the bus ID comes from the topic, and a bus can only advance its own active trip. Messages require the active trip ID and a non-negative integer `sequence` (the zero-based interpolated mock-route index). Messages without these fields, from another trip, or from another bus are ignored:
 
 ```json
 {"trip_id":"<returned-trip-id>","sequence":0,"lat":-19.9568,"lon":-43.9155}
 ```
 
-Publishing errors, telemetry-processing errors, or a lack of accepted GPS progress mark the trip `FAILED`. `GET /trips/{trip_id}` includes `failure_reason`: `PUBLISH_FAILED`, `TELEMETRY_PROCESSING_FAILED`, `TELEMETRY_TIMEOUT`, or `INTERRUPTED` (otherwise `null`). The simulator is cancelled and another trip can start once MQTT is available. The failed trip retains its last location and student states: a tracking failure does not mean a child was dropped off.
+Telemetry-processing errors or a lack of accepted GPS progress mark the trip `FAILED`. If the assignment cannot be published at all, `POST /trips` returns `503` and no trip is created. `GET /trips/{trip_id}` includes `failure_reason`: `TELEMETRY_PROCESSING_FAILED`, `TELEMETRY_TIMEOUT`, or `INTERRUPTED` (otherwise `null`). The bus is released, and another trip can start on it once MQTT is available. The failed trip retains its last location and student states: a tracking failure does not mean a child was dropped off.
 
 Connected parents receive a failure event without GPS or other students' information:
 
@@ -100,7 +102,7 @@ Each WebSocket has its own bounded FIFO queue and sender task. State updates onl
 
 A full queue or failed/timed-out send disconnects only that client (close code `1013` when the close handshake can be delivered). Other clients and telemetry processing continue. Reconnect to obtain current status and future eligible GPS updates; there is no replay of missed events. Normal drop-off does not close the connection. Sender tasks are cleaned up on disconnect and application shutdown.
 
-There is no automatic trip *resumption* across restarts: the simulator runs in-process, so a trip that was `IN_PROGRESS` when the process died can never progress. On startup such trips are marked `FAILED` with `failure_reason` `INTERRUPTED` (and parents who reconnect see the failure event). Completed and failed history is served from the database. The incoming telemetry queue remains in memory without backpressure limits; per-client delivery queues are bounded.
+There is no automatic trip *resumption* across restarts: active-trip tracking lives in the API process, so a trip that was `IN_PROGRESS` when the process died can never progress. On startup such trips are marked `FAILED` with `failure_reason` `INTERRUPTED` (and parents who reconnect see the failure event). Completed and failed history is served from the database. The incoming telemetry queue remains in memory without backpressure limits; per-client delivery queues are bounded.
 
 ## Endpoints
 

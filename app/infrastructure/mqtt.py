@@ -10,7 +10,7 @@ from paho.mqtt.enums import CallbackAPIVersion
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
-from app.config import MQTT_TOPIC
+from app.domain.buses import LOCATION_SUBSCRIPTION, bus_id_from_location_topic, trip_topic
 from app.domain.models import Telemetry
 
 logger = logging.getLogger(__name__)
@@ -47,8 +47,9 @@ class MQTTService:
         self.client.loop_stop()
         self.connected.clear()
 
-    def publish(self, topic: str, payload: str) -> None:
-        result = self.client.publish(topic, payload)
+    def dispatch_trip(self, bus_id: str, trip_id: str) -> None:
+        # QoS 1: the assignment must reach the broker even across a brief reconnect.
+        result = self.client.publish(trip_topic(bus_id), json.dumps({"trip_id": trip_id}), qos=1)
         if result.rc != mqtt.MQTT_ERR_SUCCESS:
             raise RuntimeError(f"MQTT publish failed with code {result.rc}")
 
@@ -63,9 +64,9 @@ class MQTTService:
         if reason_code.is_failure:
             logger.error("MQTT connection failed: %s", reason_code)
             return
-        client.subscribe(MQTT_TOPIC)
+        client.subscribe(LOCATION_SUBSCRIPTION)
         self.connected.set()
-        logger.info("Connected to MQTT and subscribed to %s", MQTT_TOPIC)
+        logger.info("Connected to MQTT and subscribed to %s", LOCATION_SUBSCRIPTION)
 
     def _on_disconnect(
         self,
@@ -81,6 +82,9 @@ class MQTTService:
         self, client: mqtt.Client, userdata: Any, message: mqtt.MQTTMessage
     ) -> None:
         try:
+            bus_id = bus_id_from_location_topic(message.topic)
+            if bus_id is None:
+                raise ValueError("Unexpected topic")
             raw = json.loads(message.payload.decode("utf-8"))
             trip_id = raw["trip_id"]
             sequence = raw["sequence"]
@@ -92,7 +96,9 @@ class MQTTService:
             if not (math.isfinite(lat) and math.isfinite(lon)
                     and -90 <= lat <= 90 and -180 <= lon <= 180):
                 raise ValueError("Invalid coordinates")
-            location: Telemetry = {"trip_id": trip_id, "sequence": sequence, "lat": lat, "lon": lon}
+            location: Telemetry = {
+                "bus_id": bus_id, "trip_id": trip_id, "sequence": sequence, "lat": lat, "lon": lon,
+            }
         except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
             logger.warning("Ignoring invalid MQTT location payload")
             return

@@ -4,9 +4,6 @@ from pathlib import Path
 from dotenv import dotenv_values
 from pydantic import AnyHttpUrl, BaseModel, Field
 
-# The topic is part of the telemetry contract, not a deployment setting.
-MQTT_TOPIC = "bus/1/location"
-
 
 class Settings(BaseModel):
     mqtt_host: str = Field(default="localhost", min_length=1)

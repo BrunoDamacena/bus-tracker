@@ -24,10 +24,8 @@ from app.infrastructure.websockets import WebSocketManager
 from app.simulation.roster import STUDENT_DEFINITIONS, build_student_definition
 
 
-def definitions_from_request(
-    request: StartTripRequest | None,
-) -> tuple[StudentDefinition, ...]:
-    if request is None:
+def definitions_from_request(request: StartTripRequest) -> tuple[StudentDefinition, ...]:
+    if request.students is None:
         return STUDENT_DEFINITIONS
     ids = [student.id for student in request.students]
     if len(ids) != len(set(ids)):
@@ -72,7 +70,8 @@ def create_router(
 
     @router.post("/trips", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
     async def start_trip(request: StartTripRequest | None = None) -> TripState:
-        return await controller.start(definitions_from_request(request))
+        request = request or StartTripRequest()
+        return await controller.start(definitions_from_request(request), request.bus_id)
 
     @router.get("/trips/{trip_id}", dependencies=[Depends(require_admin)])
     async def get_trip(trip_id: str) -> TripState:

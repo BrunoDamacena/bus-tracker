@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.routes import create_router
-from app.application.trips import TripController
+from app.application.trips import ActiveTrip, TripController
 from app.domain.status import StudentStatus, TripStatus
 from app.domain.trips import build_trip
 from app.infrastructure.websockets import WebSocketManager
@@ -15,7 +15,7 @@ from app.simulation.roster import STUDENT_DEFINITIONS
 class StubPublisher:
     is_connected = True
 
-    def publish(self, topic, payload):
+    def dispatch_trip(self, bus_id, trip_id):
         pass
 
 
@@ -24,7 +24,7 @@ def make_trip():
     controller = TripController(StubPublisher(), manager)
     controller.trips["trip-a"] = build_trip("trip-a", STUDENT_DEFINITIONS)
     controller.trip_definitions["trip-a"] = STUDENT_DEFINITIONS
-    controller.active_trip_id = "trip-a"
+    controller.active["bus-1"] = ActiveTrip("trip-a", "bus-1", 0.0)
     return controller, manager
 
 
@@ -55,7 +55,7 @@ async def test_subscription_snapshot_cannot_race_with_boarding():
     controller, _ = make_trip()
     async with controller.student_subscription("trip-a", "student-1") as student:
         assert student["status"] is StudentStatus.WAITING
-        telemetry = asyncio.create_task(controller._process_location({"trip_id": controller.active_trip_id, "sequence": 0, **controller.route[0]}))
+        telemetry = asyncio.create_task(controller._process_location({"bus_id": "bus-1", "trip_id": "trip-a", "sequence": 0, **controller.route[0]}))
         await asyncio.sleep(0)
         assert not telemetry.done()
     await telemetry
@@ -66,7 +66,7 @@ def test_late_connection_to_failed_trip_receives_failure_without_gps():
     controller, manager = make_trip()
     controller.trips["trip-a"]["status"] = TripStatus.FAILED
     controller.trips["trip-a"]["failure_reason"] = "TELEMETRY_TIMEOUT"
-    controller.active_trip_id = None
+    controller.active.clear()
     app = FastAPI()
     app.include_router(create_router(controller, manager, "admin"))
     with TestClient(app) as client:
