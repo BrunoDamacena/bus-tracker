@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 import app.main as application
-from app.core.config import Settings
+from app.config import Settings
 
 
 class StubMQTT:

@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings
+from app.config import Settings
 
 
 def test_default_and_custom_intervals() -> None:
@@ -16,7 +16,7 @@ def test_dotenv_and_shell_precedence(monkeypatch) -> None:
     for field in Settings.model_fields:
         monkeypatch.delenv(field.upper(), raising=False)
     monkeypatch.setattr(
-        "app.core.config.dotenv_values",
+        "app.config.dotenv_values",
         lambda path: {"MQTT_HOST": "file-broker",
                       "SIMULATION_INTERVAL_SECONDS": "3"},
     )
@@ -87,6 +87,13 @@ def test_default_env_path_remains_at_project_root(monkeypatch) -> None:
 
     for field in Settings.model_fields:
         monkeypatch.delenv(field.upper(), raising=False)
-    monkeypatch.setattr("app.core.config.dotenv_values", read_env)
+    monkeypatch.setattr("app.config.dotenv_values", read_env)
     Settings.from_env()
     assert paths == [Path(__file__).resolve().parents[1] / ".env"]
+
+
+def test_database_url_is_optional_and_read_from_environment(monkeypatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert Settings.model_validate({}).database_url is None
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db/x")
+    assert Settings.from_env(Path("missing.env")).database_url == "postgresql://u:p@db/x"

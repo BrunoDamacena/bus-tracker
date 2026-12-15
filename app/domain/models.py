@@ -2,7 +2,7 @@
 
 from typing import TypedDict
 
-from app.entities.status import StudentStatus, TripStatus
+from app.domain.status import StudentStatus, TripStatus
 
 Location = dict[str, float]
 
@@ -17,7 +17,7 @@ class Telemetry(TypedDict):
 class StudentDefinition(TypedDict):
     id: str
     name: str
-    parent_token: str
+    parent_token_hash: str
     pickup_route_index: int
     dropoff_route_index: int
 

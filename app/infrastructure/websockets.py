@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from fastapi import WebSocket
 
-from app.entities.events import StudentEvent, StudentStatusEvent
+from app.domain.events import StudentEvent, StudentStatusEvent
 
 
 @dataclass

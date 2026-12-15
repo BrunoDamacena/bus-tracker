@@ -1,7 +1,7 @@
 from typing import Literal, TypedDict
 
-from app.entities.models import Location
-from app.entities.status import StudentStatus, TripStatus
+from app.domain.models import Location
+from app.domain.status import StudentStatus, TripStatus
 
 
 class StudentStatusEvent(TypedDict):

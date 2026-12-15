@@ -6,8 +6,8 @@ import json
 import httpx
 import websockets
 
-from app.mocks.route import MOCK_ROUTE, STEPS_PER_SEGMENT, interpolate_route
-from app.core.config import Settings
+from app.config import Settings
+from app.simulation.route import MOCK_ROUTE, STEPS_PER_SEGMENT, interpolate_route
 
 
 async def receive_student_events(websocket, student_id: str) -> list[dict]:

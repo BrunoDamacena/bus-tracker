@@ -6,10 +6,12 @@ import threading
 from typing import Any
 
 import paho.mqtt.client as mqtt
+from paho.mqtt.enums import CallbackAPIVersion
+from paho.mqtt.properties import Properties
+from paho.mqtt.reasoncodes import ReasonCode
 
-from app.core.config import MQTT_TOPIC
-from app.entities.models import Telemetry
-
+from app.config import MQTT_TOPIC
+from app.domain.models import Telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +23,7 @@ class MQTTService:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._location_queue: asyncio.Queue[Telemetry] | None = None
         self.connected = threading.Event()
-        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
         self.client.on_message = self._on_message
@@ -55,8 +57,8 @@ class MQTTService:
         client: mqtt.Client,
         userdata: Any,
         flags: mqtt.ConnectFlags,
-        reason_code: mqtt.ReasonCode,
-        properties: mqtt.Properties | None,
+        reason_code: ReasonCode,
+        properties: Properties | None,
     ) -> None:
         if reason_code.is_failure:
             logger.error("MQTT connection failed: %s", reason_code)
@@ -70,8 +72,8 @@ class MQTTService:
         client: mqtt.Client,
         userdata: Any,
         disconnect_flags: mqtt.DisconnectFlags,
-        reason_code: mqtt.ReasonCode,
-        properties: mqtt.Properties | None,
+        reason_code: ReasonCode,
+        properties: Properties | None,
     ) -> None:
         self.connected.clear()
 

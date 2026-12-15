@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.mqtt.client import MQTTService
+from app.infrastructure.mqtt import MQTTService
 
 
 @pytest.mark.asyncio

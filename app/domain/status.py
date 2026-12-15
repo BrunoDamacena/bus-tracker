@@ -11,3 +11,7 @@ class TripStatus(str, Enum):
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+
+
+# Failure reason for trips a previous process left IN_PROGRESS.
+FAILURE_INTERRUPTED = "INTERRUPTED"

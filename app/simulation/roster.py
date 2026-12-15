@@ -1,5 +1,6 @@
-from app.entities.models import StudentDefinition
-from app.mocks.route import MOCK_ROUTE, STEPS_PER_SEGMENT
+from app.domain.models import StudentDefinition
+from app.domain.tokens import hash_token
+from app.simulation.route import MOCK_ROUTE, STEPS_PER_SEGMENT
 
 
 def build_student_definition(
@@ -8,7 +9,7 @@ def build_student_definition(
     return {
         "id": student_id,
         "name": name,
-        "parent_token": parent_token,
+        "parent_token_hash": hash_token(parent_token),
         "pickup_route_index": pickup_waypoint_index * STEPS_PER_SEGMENT,
         "dropoff_route_index": (len(MOCK_ROUTE) - 1) * STEPS_PER_SEGMENT,
     }

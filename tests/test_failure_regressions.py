@@ -5,11 +5,11 @@ import json
 
 import pytest
 
-from app.entities.events import StudentEvent, status_event
-from app.entities.models import StudentDefinition
-from app.entities.status import StudentStatus
-from app.services.trips import TripController
-from app.websockets.manager import WebSocketManager
+from app.application.trips import TripController
+from app.domain.events import StudentEvent, status_event
+from app.domain.models import StudentDefinition
+from app.domain.status import StudentStatus
+from app.infrastructure.websockets import WebSocketManager
 
 
 class FakePublisher:

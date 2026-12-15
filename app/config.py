@@ -4,7 +4,6 @@ from pathlib import Path
 from dotenv import dotenv_values
 from pydantic import AnyHttpUrl, BaseModel, Field
 
-
 # The topic is part of the telemetry contract, not a deployment setting.
 MQTT_TOPIC = "bus/1/location"
 
@@ -17,11 +16,13 @@ class Settings(BaseModel):
     telemetry_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
     websocket_queue_size: int = Field(default=128, ge=1)
     websocket_send_timeout_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    # When unset, trips are kept in memory only (no persistence).
+    database_url: str | None = None
     e2e_base_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8000")
 
     @classmethod
     def from_env(cls, env_file: Path | None = None) -> "Settings":
-        path = env_file if env_file is not None else Path(__file__).resolve().parents[2] / ".env"
+        path = env_file if env_file is not None else Path(__file__).resolve().parents[1] / ".env"
         values = {**dotenv_values(path), **os.environ}
         return cls.model_validate({
             name: values[name.upper()]

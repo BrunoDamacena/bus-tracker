@@ -2,9 +2,9 @@ import asyncio
 
 import pytest
 
-from app.websockets.manager import WebSocketManager
-from app.entities.events import location_event, status_event
-from app.entities.status import StudentStatus
+from app.domain.events import location_event, status_event
+from app.domain.status import StudentStatus
+from app.infrastructure.websockets import WebSocketManager
 
 
 class Socket:
