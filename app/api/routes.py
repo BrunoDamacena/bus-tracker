@@ -16,7 +16,6 @@ from fastapi.responses import JSONResponse
 
 from app.api.schemas import StartTripRequest
 from app.application.trips import TripController
-from app.domain.buses import DEFAULT_BUS_ID
 from app.domain.errors import BrokerUnavailable, StudentNotFound, TripInProgress, TripNotFound
 from app.domain.events import status_event, trip_status_event
 from app.domain.models import StudentDefinition, StudentState, TripState
@@ -25,10 +24,8 @@ from app.infrastructure.websockets import WebSocketManager
 from app.simulation.roster import STUDENT_DEFINITIONS, build_student_definition
 
 
-def definitions_from_request(
-    request: StartTripRequest | None,
-) -> tuple[StudentDefinition, ...]:
-    if request is None or request.students is None:
+def definitions_from_request(request: StartTripRequest) -> tuple[StudentDefinition, ...]:
+    if request.students is None:
         return STUDENT_DEFINITIONS
     ids = [student.id for student in request.students]
     if len(ids) != len(set(ids)):
@@ -73,8 +70,8 @@ def create_router(
 
     @router.post("/trips", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
     async def start_trip(request: StartTripRequest | None = None) -> TripState:
-        bus_id = request.bus_id if request is not None else DEFAULT_BUS_ID
-        return await controller.start(definitions_from_request(request), bus_id)
+        request = request or StartTripRequest()
+        return await controller.start(definitions_from_request(request), request.bus_id)
 
     @router.get("/trips/{trip_id}", dependencies=[Depends(require_admin)])
     async def get_trip(trip_id: str) -> TripState:

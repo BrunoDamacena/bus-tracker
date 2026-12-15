@@ -65,7 +65,9 @@ class TripController:
         return task
 
     def active_trip(self, trip_id: str) -> ActiveTrip | None:
-        return next((a for a in self.active.values() if a.trip_id == trip_id), None)
+        trip = self.trips.get(trip_id)
+        active = self.active.get(trip["bus_id"]) if trip else None
+        return active if active is not None and active.trip_id == trip_id else None
 
     async def start(
         self,
@@ -165,8 +167,8 @@ class TripController:
             trip = self.trips[trip_id]
             trip["status"] = TripStatus.FAILED
             trip["failure_reason"] = reason
-            tasks = [task for task in (active.timeout_task,)
-                     if task is not None and task is not asyncio.current_task()]
+            watchdog = active.timeout_task
+            tasks = [watchdog] if watchdog is not None and watchdog is not asyncio.current_task() else []
             for task in tasks:
                 task.cancel()
             del self.active[active.bus_id]

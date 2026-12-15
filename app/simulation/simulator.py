@@ -8,7 +8,7 @@ from app.domain.models import Location
 
 
 async def simulate_trip(
-    publish: Callable[[str, str], None],
+    publish: Callable[[str, str], object],
     route: list[Location],
     interval_seconds: float = 1.0,
     *,

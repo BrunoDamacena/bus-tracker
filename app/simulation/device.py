@@ -18,7 +18,7 @@ from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
 from app.config import Settings
-from app.domain.buses import BUS_ID_PATTERN, DEFAULT_BUS_ID, trip_topic
+from app.domain.buses import BUS_ID_PATTERN, DEFAULT_BUS_ID, bus_id_from_trip_topic, trip_topic
 from app.simulation.route import MOCK_ROUTE, STEPS_PER_SEGMENT, interpolate_route
 from app.simulation.simulator import simulate_trip
 
@@ -62,25 +62,20 @@ class BusFleet:
 
     def _on_message(self, client: mqtt.Client, userdata: Any, message: mqtt.MQTTMessage) -> None:
         trip_id = parse_trip_assignment(message.payload)
-        bus_id = message.topic.split("/")[1]
-        if trip_id is None or self._loop is None:
+        bus_id = bus_id_from_trip_topic(message.topic)
+        if trip_id is None or bus_id is None or self._loop is None:
             logger.warning("Ignoring invalid trip assignment on %s", message.topic)
             return
         # Paho calls back on its own thread; hand over to the event loop.
         self._loop.call_soon_threadsafe(self._assignments.put_nowait, (bus_id, trip_id))
 
-    def _publish(self, topic: str, payload: str) -> None:
-        self.client.publish(topic, payload)
-
     async def _drive(self, bus_id: str, trip_id: str) -> None:
         logger.info("%s starting trip %s", bus_id, trip_id)
         try:
             await simulate_trip(
-                self._publish, self.route, self.interval_seconds, trip_id=trip_id, bus_id=bus_id
+                self.client.publish, self.route, self.interval_seconds, trip_id=trip_id, bus_id=bus_id
             )
             logger.info("%s finished trip %s", bus_id, trip_id)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("%s failed while driving trip %s", bus_id, trip_id)
 

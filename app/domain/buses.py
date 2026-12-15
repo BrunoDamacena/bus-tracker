@@ -17,8 +17,16 @@ def trip_topic(bus_id: str) -> str:
     return f"bus/{bus_id}/trip"
 
 
-def bus_id_from_location_topic(topic: str) -> str | None:
+def _bus_id_from_topic(topic: str, leaf: str) -> str | None:
     parts = topic.split("/")
-    if len(parts) == 3 and parts[0] == "bus" and parts[2] == "location" and parts[1]:
+    if len(parts) == 3 and parts[0] == "bus" and parts[2] == leaf and parts[1]:
         return parts[1]
     return None
+
+
+def bus_id_from_location_topic(topic: str) -> str | None:
+    return _bus_id_from_topic(topic, "location")
+
+
+def bus_id_from_trip_topic(topic: str) -> str | None:
+    return _bus_id_from_topic(topic, "trip")
