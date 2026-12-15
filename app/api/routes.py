@@ -2,24 +2,26 @@ import asyncio
 import secrets
 
 from fastapi import (
-    APIRouter, Depends, FastAPI, Header, HTTPException,
-    Request, WebSocket, WebSocketDisconnect, status
+    APIRouter,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
 )
 from fastapi.responses import JSONResponse
 
-from app.entities.models import StudentDefinition, StudentState, TripState
-from app.entities.events import status_event, trip_status_event
-from app.entities.status import TripStatus
 from app.api.schemas import StartTripRequest
-from app.mocks.students import STUDENT_DEFINITIONS, build_student_definition
-from app.services.trips import (
-    BrokerUnavailable,
-    StudentNotFound,
-    TripController,
-    TripInProgress,
-    TripNotFound,
-)
-from app.websockets.manager import WebSocketManager
+from app.application.trips import TripController
+from app.domain.errors import BrokerUnavailable, StudentNotFound, TripInProgress, TripNotFound
+from app.domain.events import status_event, trip_status_event
+from app.domain.models import StudentDefinition, StudentState, TripState
+from app.domain.status import TripStatus
+from app.infrastructure.websockets import WebSocketManager
+from app.simulation.roster import STUDENT_DEFINITIONS, build_student_definition
 
 
 def definitions_from_request(
@@ -29,7 +31,9 @@ def definitions_from_request(
         return STUDENT_DEFINITIONS
     ids = [student.id for student in request.students]
     if len(ids) != len(set(ids)):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Student IDs must be unique")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Student IDs must be unique"
+        )
     return tuple(
         build_student_definition(
             student.id, student.name, student.parent_token, student.pickup_waypoint_index
@@ -72,6 +76,7 @@ def create_router(
 
     @router.get("/trips/{trip_id}", dependencies=[Depends(require_admin)])
     async def get_trip(trip_id: str) -> TripState:
+        await controller.load_trip(trip_id)
         return controller.snapshot(trip_id)
 
     @router.get("/trips/{trip_id}/students/{student_id}")
@@ -80,8 +85,11 @@ def create_router(
         student_id: str,
         x_parent_token: str = Header(alias="X-Parent-Token"),
     ) -> StudentState:
+        await controller.load_trip(trip_id)
         if not controller.parent_is_authorized(trip_id, student_id, x_parent_token):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized for this student")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized for this student"
+            )
         return controller.student_snapshot(trip_id, student_id)
 
     @router.websocket("/trips/{trip_id}/students/{student_id}/location")
@@ -91,8 +99,11 @@ def create_router(
         student_id: str,
         parent_token: str,
     ) -> None:
+        await controller.load_trip(trip_id)
         if not controller.parent_is_authorized(trip_id, student_id, parent_token):
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Not authorized for this student")
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Not authorized for this student"
+            )
             return
 
         key = (trip_id, student_id)
@@ -117,7 +128,7 @@ def create_router(
             done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 await task
-        except (WebSocketDisconnect, asyncio.TimeoutError, asyncio.CancelledError):
+        except (TimeoutError, WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:
             websockets.disconnect(key, websocket)

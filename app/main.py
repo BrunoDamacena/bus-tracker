@@ -1,3 +1,4 @@
+"""Composition root: builds the object graph and wires startup/shutdown."""
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -5,10 +6,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.routes import create_router, register_error_handlers
-from app.core.config import Settings
-from app.mqtt.client import MQTTService
-from app.services.trips import TripController
-from app.websockets.manager import WebSocketManager
+from app.application.trips import TripController
+from app.config import Settings
+from app.infrastructure.mqtt import MQTTService
+from app.infrastructure.persistence.postgres import PostgresTripRepository, create_engine
+from app.infrastructure.websockets import WebSocketManager
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -18,15 +20,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         queue_size=settings.websocket_queue_size,
         send_timeout_seconds=settings.websocket_send_timeout_seconds,
     )
+    repository = (
+        PostgresTripRepository(create_engine(settings.database_url))
+        if settings.database_url
+        else None  # the controller falls back to an in-memory repository
+    )
     controller = TripController(
         mqtt,
         websockets,
         interval_seconds=settings.simulation_interval_seconds,
         telemetry_timeout_seconds=settings.telemetry_timeout_seconds,
+        repository=repository,
     )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+        await controller.recover()
         mqtt.start(asyncio.get_running_loop(), controller.location_queue)
         consumer = asyncio.create_task(controller.consume_locations())
         try:
@@ -44,8 +53,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await websockets.stop()
                 finally:
                     mqtt.stop()
+                    if repository is not None:
+                        await repository.dispose()
 
-    app = FastAPI(title="School Bus Live Tracking MVP", lifespan=lifespan)
+    app = FastAPI(title="School Bus Live Tracking", lifespan=lifespan)
     app.include_router(create_router(controller, websockets, settings.admin_token))
     register_error_handlers(app)
     return app

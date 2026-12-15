@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from app.mocks.route import MOCK_ROUTE, interpolate_route, simulate_trip
+from app.simulation.route import MOCK_ROUTE, interpolate_route
+from app.simulation.simulator import simulate_trip
 
 
 def test_interpolate_route_has_expected_size_and_endpoints() -> None:
@@ -30,7 +31,7 @@ async def test_simulator_publishes_trip_scoped_monotonic_sequences(monkeypatch):
     async def no_delay(seconds):
         pass
 
-    monkeypatch.setattr("app.mocks.route.asyncio.sleep", no_delay)
+    monkeypatch.setattr("app.simulation.simulator.asyncio.sleep", no_delay)
     published = []
     await simulate_trip(lambda topic, payload: published.append((topic, json.loads(payload))),
                         MOCK_ROUTE, trip_id="trip-test")

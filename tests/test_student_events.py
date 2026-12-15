@@ -5,10 +5,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.routes import create_router
-from app.entities.status import StudentStatus, TripStatus
-from app.mocks.students import STUDENT_DEFINITIONS
-from app.services.trips import TripController, build_trip
-from app.websockets.manager import WebSocketManager
+from app.application.trips import TripController
+from app.domain.status import StudentStatus, TripStatus
+from app.domain.trips import build_trip
+from app.infrastructure.websockets import WebSocketManager
+from app.simulation.roster import STUDENT_DEFINITIONS
 
 
 class StubPublisher:

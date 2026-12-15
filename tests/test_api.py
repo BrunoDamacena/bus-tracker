@@ -2,9 +2,8 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from app.config import Settings
 from app.main import create_app
-from app.core.config import Settings
-
 
 client = TestClient(create_app(Settings()))
 
@@ -28,10 +27,9 @@ def test_unknown_trip_cannot_authorize_a_parent() -> None:
 
 
 def test_websocket_rejects_an_invalid_trip() -> None:
-    with pytest.raises(WebSocketDisconnect) as error:
-        with client.websocket_connect(
-            "/trips/missing/students/student-1/location"
-            "?parent_token=ana-parent-token"
-        ):
-            pass
+    with pytest.raises(WebSocketDisconnect) as error, client.websocket_connect(
+        "/trips/missing/students/student-1/location"
+        "?parent_token=ana-parent-token"
+    ):
+        pass
     assert error.value.code == 1008

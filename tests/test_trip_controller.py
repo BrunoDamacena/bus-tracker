@@ -2,12 +2,15 @@ import asyncio
 import json
 
 import pytest
-from app.entities.models import StudentDefinition
-from app.entities.events import StudentEvent
-from app.entities.status import StudentStatus, TripStatus
-from app.mocks.students import STUDENT_DEFINITIONS
-from app.services.trips import TripController, TripInProgress, TripNotFound
-from app.mocks.route import Location, STEPS_PER_SEGMENT
+
+from app.application.trips import TripController
+from app.domain.errors import TripInProgress, TripNotFound
+from app.domain.events import StudentEvent
+from app.domain.models import Location, StudentDefinition
+from app.domain.status import StudentStatus, TripStatus
+from app.domain.tokens import hash_token
+from app.simulation.roster import STUDENT_DEFINITIONS
+from app.simulation.route import STEPS_PER_SEGMENT
 
 
 class FakeMQTT:
@@ -136,7 +139,7 @@ async def test_start_accepts_a_custom_student_roster() -> None:
     custom_student = StudentDefinition(
         id="custom-student",
         name="Marina",
-        parent_token="marina-token",
+        parent_token_hash=hash_token("marina-token"),
         pickup_route_index=2 * STEPS_PER_SEGMENT,
         dropoff_route_index=4 * STEPS_PER_SEGMENT,
     )

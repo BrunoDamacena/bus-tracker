@@ -2,7 +2,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from app.mocks.route import MOCK_ROUTE
+from app.simulation.route import MOCK_ROUTE
 
 
 class StudentInput(BaseModel):

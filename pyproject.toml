@@ -1,0 +1,35 @@
+[project]
+name = "bus-tracker"
+version = "0.2.0"
+description = "Real-time school bus tracking backend: MQTT ingestion, FastAPI, WebSockets, PostgreSQL"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "strict"
+# This suite does not need pytest's disk cache.
+addopts = "-p no:cacheprovider"
+markers = [
+    "integration: needs a PostgreSQL database (set TEST_DATABASE_URL); skipped otherwise",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM"]
+# UP042: keep (str, Enum); StrEnum changes str() output. SIM105: explicit try/except reads clearer in shutdown paths.
+ignore = ["UP042", "SIM105"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["app"]
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+"scripts/*" = ["E501"]
