@@ -34,6 +34,7 @@ async def receive_trip(
     client: httpx.AsyncClient, bus_id: str = "bus-1"
 ) -> tuple[str, list[dict], list[dict]]:
     started = await client.post("/trips", json={"bus_id": bus_id})
+    print(f"started a trip on {bus_id}; waiting for it to finish...", flush=True)
     started.raise_for_status()
     assert started.json()["bus_id"] == bus_id
     trip_id = started.json()["id"]
@@ -67,6 +68,9 @@ async def receive_trip(
 
 async def main() -> None:
     settings = Settings.from_env()
+    expected = 1201 * settings.simulation_interval_seconds
+    print(f"each trip takes about {expected:.0f}s at SIMULATION_INTERVAL_SECONDS="
+          f"{settings.simulation_interval_seconds}; the simulator must use the same value", flush=True)
     route = interpolate_route(MOCK_ROUTE, STEPS_PER_SEGMENT)
     async with httpx.AsyncClient(
         base_url=str(settings.e2e_base_url),
