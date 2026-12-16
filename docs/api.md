@@ -1,19 +1,44 @@
 # API reference
 
-The default demo has ten students distributed across the four pickup waypoints. Students at the same stop board together:
+## The catalog
 
-| Student | Pickup | Parent token | Locations received |
-| --- | ---: | --- | ---: |
-| Ana (`student-1`) | Waypoint 0 | `ana-parent-token` | 1201 |
-| Bruno (`student-2`) | Waypoint 0 | `bruno-parent-token` | 1201 |
-| Carla (`student-3`) | Waypoint 0 | `carla-parent-token` | 1201 |
-| Diego (`student-4`) | Waypoint 1 | `diego-parent-token` | 901 |
-| Elisa (`student-5`) | Waypoint 1 | `elisa-parent-token` | 901 |
-| Felipe (`student-6`) | Waypoint 2 | `felipe-parent-token` | 601 |
-| Gabriela (`student-7`) | Waypoint 2 | `gabriela-parent-token` | 601 |
-| Hugo (`student-8`) | Waypoint 2 | `hugo-parent-token` | 601 |
-| Isabela (`student-9`) | Waypoint 3 | `isabela-parent-token` | 301 |
-| Joao (`student-10`) | Waypoint 3 | `joao-parent-token` | 301 |
+Trips run on what the catalog describes: **buses**, **routes** (ordered stops; the last stop is the school and every student's drop-off) and **students** (each assigned to a route and a pickup stop, with a parent token). Load the demo data with `python -m app.seed` (the compose stack does this for you); without a database the API starts with it already loaded.
+
+The demo has two buses, each with its own route:
+
+| Bus | Route | Stops | Students |
+| --- | --- | ---: | --- |
+| `bus-1` | `route-1` Centro-Sul | 5 | Ana, Bruno, Carla (stop 0); Diego, Elisa (1); Felipe, Gabriela, Hugo (2); Isabela, Joao (3) |
+| `bus-2` | `route-2` Pampulha | 4 | Lara, Miguel (stop 0); Nina (1); Otavio (2) |
+
+Demo parent tokens are `<first-name>-parent-token` (Ana is `student-1` / `ana-parent-token`, Diego `student-4` / `diego-parent-token`, Lara `student-11` / `lara-parent-token`). A student receives one location per sampled fix from their pickup stop to the school: on `route-1`, 1201 for Ana, 901 for Diego, 601 for Felipe and 301 for Isabela.
+
+### Managing the catalog
+
+All catalog endpoints need `X-Admin-Token`. IDs use letters, digits, `_` and `-` (up to 64 characters). There is no update: delete and recreate.
+
+```bash
+curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
+  -d '{"id":"route-3","name":"Savassi","stops":[{"name":"A","lat":-19.93,"lon":-43.93},{"name":"School","lat":-19.92,"lon":-43.93}]}' \
+  http://localhost:8000/routes
+curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
+  -d '{"id":"bus-3","name":"Bus 3","route_id":"route-3"}' http://localhost:8000/buses
+curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
+  -d '{"id":"student-20","name":"Marina","route_id":"route-3","pickup_stop":0,"parent_token":"marina-token"}' \
+  http://localhost:8000/students
+```
+
+`GET` on the collection or on `/{id}` reads them; `DELETE /{id}` returns `204`. The `parent_token` is write-only: only its SHA-256 digest is stored and it is never returned.
+
+| Status | When |
+| --- | --- |
+| `404` | Unknown ID |
+| `409` | ID already exists; deleting a route that still has students or is a bus's route; deleting a bus or route that has a trip in progress |
+| `422` | Fewer than two stops, coordinates out of range, unknown `route_id`, `pickup_stop` outside `0..stops-2` (the last stop is the school), unsafe ID |
+
+Trips **snapshot** the catalog when they start. Editing or deleting students, buses or routes never changes a trip that is running or already finished; the next trip sees the edits.
+
+## Trips
 
 Create a trip and copy the returned `id`:
 
@@ -22,7 +47,7 @@ curl -X POST -H "X-Admin-Token: demo-admin-token" \
   http://localhost:8000/trips
 ```
 
-The trip runs on bus `bus-1` unless the body names another: `{"bus_id": "bus-2"}` (letters, digits, `_` and `-`, up to 64 characters). Buses can have one trip each at the same time. A simulated bus must be running for the trip to receive GPS (`python -m app.simulation.device`); otherwise the trip fails with `TELEMETRY_TIMEOUT`.
+The trip runs on bus `bus-1` and that bus's route unless the body says otherwise: `{"bus_id": "bus-2"}`, optionally with a `route_id` to drive a different route. The roster is every student assigned to the route. Buses can drive at the same time, but a bus and a route can each have only one trip in progress (`409` otherwise), so a child can never be on two trips. A simulated bus must be running for the trip to receive GPS (`python -m app.simulation.device`); otherwise the trip fails with `TELEMETRY_TIMEOUT`.
 
 Connect the parent using that ID during the one-second startup window:
 
@@ -37,16 +62,7 @@ curl -H "X-Admin-Token: demo-admin-token" \
   http://localhost:8000/trips/{trip_id}
 ```
 
-`POST /trips` also accepts a custom roster. Pickup waypoint indexes may range from `0` through `3`, and multiple students may use the same waypoint:
-
-```bash
-curl -X POST -H "Content-Type: application/json" \
-  -H "X-Admin-Token: demo-admin-token" \
-  -d '{"students":[{"id":"student-a","name":"Marina","parent_token":"marina-token","pickup_waypoint_index":1},{"id":"student-b","name":"Rafael","parent_token":"rafael-token","pickup_waypoint_index":1}]}' \
-  http://localhost:8000/trips
-```
-
-Omitting the body uses the ten-student default roster. The school is the final waypoint and is automatically used as every student's drop-off.
+The school is the route's last stop and is every student's drop-off. An unknown bus or route returns `404`; a bus with no default route and no `route_id`, or a route with no students, returns `422`.
 
 The WebSocket sends the student's current status immediately on connection, including when connecting late:
 
@@ -78,7 +94,7 @@ Each trip receives a new UUID. Trips are persisted to PostgreSQL (when `DATABASE
 
 ## Telemetry identity and failures
 
-Starting a trip publishes the assignment `{"trip_id": "<id>"}` (QoS 1) to `bus/{bus_id}/trip`. The bus reports on `bus/{bus_id}/location`; the bus ID comes from the topic, and a bus can only advance its own active trip. Messages require the active trip ID and a non-negative integer `sequence` (the zero-based interpolated mock-route index). Messages without these fields, from another trip, or from another bus are ignored:
+Starting a trip publishes the assignment to `bus/{bus_id}/trip` (QoS 1): `{"trip_id": "<id>", "stops": [{"lat": ..., "lon": ...}, ...], "steps_per_segment": 300}`. The bus samples `steps_per_segment` fixes between consecutive stops, so any route can be driven. The bus reports on `bus/{bus_id}/location`; the bus ID comes from the topic, and a bus can only advance its own active trip. Messages require the active trip ID and a non-negative integer `sequence` (the zero-based interpolated mock-route index). Messages without these fields, from another trip, or from another bus are ignored:
 
 ```json
 {"trip_id":"<returned-trip-id>","sequence":0,"lat":-19.9568,"lon":-43.9155}
@@ -108,7 +124,8 @@ There is no automatic trip *resumption* across restarts: active-trip tracking li
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/trips` | Create and start a trip (`X-Admin-Token` required) |
+| `POST` | `/trips` | Create and start a trip on a bus and route (`X-Admin-Token` required) |
+| `POST`/`GET`/`DELETE` | `/buses`, `/routes`, `/students` (+ `/{id}`) | Manage the catalog (`X-Admin-Token` required) |
 | `GET` | `/trips/{trip_id}` | Read a current or completed trip (`X-Admin-Token` required) |
 | `GET` | `/trips/{trip_id}/students/{student_id}` | Read one student using `X-Parent-Token` |
 | WebSocket | `/trips/{trip_id}/students/{student_id}/location` | Receive that student's authorized location window |

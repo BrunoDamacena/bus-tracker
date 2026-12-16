@@ -28,6 +28,7 @@ flowchart LR
 - **Explicit failure modes.** Publish errors, processing errors and telemetry silence fail the trip with a machine-readable `failure_reason`, and parents are told. A tracking failure never claims a child was dropped off.
 - **Ordering and idempotence.** Telemetry carries a per-trip `sequence`; duplicates, stale and out-of-range messages are dropped, gaps are logged but never invented.
 - **Many buses at once.** One active trip per bus, keyed by `bus_id`; topics are per bus (`bus/{id}/location`), and a bus can only report on its own trip. The bus simulator is a separate process that talks to the API only through the broker, exactly as a real device would.
+- **A real domain model.** Buses, routes with ordered stops and students live in PostgreSQL behind admin CRUD; trips snapshot the catalog when they start, so edits never rewrite history or a running trip.
 - **Authorization by scope.** Admin and parent credentials are separate; a parent only ever sees their own student, and only during that student's on-board window.
 - **Persistence without hurting the hot path.** PostgreSQL (SQLAlchemy 2 async, asyncpg, Alembic migrations) behind a repository port. See [design decisions](#design-decisions).
 - **Layered, testable code.** Pure domain rules, a ports-and-adapters application layer, and a composition root. 90+ tests, strict mypy, ruff, CI with a real Postgres.
@@ -50,6 +51,7 @@ python -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\A
 pip install -r requirements-dev.txt
 cp .env.example .env                    # set POSTGRES_PORT if 5432 is taken, and match DATABASE_URL
 alembic upgrade head
+python -m app.seed                      # demo buses, routes and students (idempotent)
 uvicorn app.main:app --reload
 # in another terminal: the simulated buses (the API only starts trips; buses drive them)
 python -m app.simulation.device --bus-id bus-1 --bus-id bus-2
@@ -74,17 +76,21 @@ app/
 ├── main.py                  # Composition root: builds the object graph, owns startup/shutdown
 ├── config.py                # Environment settings (.env, shell precedence)
 ├── domain/                  # Pure: no I/O, no asyncio
-│   ├── trips.py             #   build_trip, apply_location (boarding / drop-off rules)
+│   ├── trips.py             #   TripPlan, plan_trip, apply_location (boarding / drop-off rules)
+│   ├── catalog.py           #   Bus, Route, Stop, Student
+│   ├── buses.py             #   MQTT topics and the trip-assignment payload
 │   ├── models.py, events.py, status.py, errors.py, tokens.py
 ├── application/
 │   ├── trips.py             # TripController: lock, lifecycle, timeouts, failure handling
-│   └── ports.py             # Protocols: TelemetryPublisher, StudentEventBroadcaster, TripRepository
+│   ├── catalog.py           # CatalogService: integrity rules and trip planning
+│   └── ports.py             # Protocols: BusDispatcher, StudentEventBroadcaster, TripRepository, CatalogRepository
 ├── infrastructure/          # Adapters for the ports
 │   ├── mqtt.py              #   paho client -> asyncio bridge
 │   ├── websockets.py        #   per-client bounded queues
-│   └── persistence/         #   tables.py, postgres.py (SQLAlchemy), memory.py (fake/default)
-├── api/                     # HTTP + WebSocket routes, request schemas, error mapping
-└── simulation/              # Demo route and roster, plus device.py: the simulated buses (own process)
+│   └── persistence/         #   tables.py; postgres*.py (SQLAlchemy); memory*.py (fakes / no-database default)
+├── api/                     # Trip routes, admin CRUD (admin.py), schemas, error mapping
+├── seed.py                  # Demo catalog; `python -m app.seed`
+└── simulation/              # device.py: the simulated buses (own process); route interpolation
 migrations/                  # Alembic
 tests/                       # Unit tests (fakes) + integration/ (Postgres)
 scripts/verify_e2e.py        # Full MQTT -> WebSocket check against a running stack
@@ -108,7 +114,11 @@ Dependencies point inward: `domain` imports nothing from the project; `applicati
 
 **Trip assignment over MQTT.** Starting a trip publishes `{trip_id}` (QoS 1) to `bus/{bus_id}/trip`; the bus then reports against that trip. If nothing answers, the trip fails explicitly with `TELEMETRY_TIMEOUT`. Telemetry is processed under the same lock that registers the trip, so a fast reply cannot overtake registration.
 
-**Known limits.** Every bus follows the same demo route and roster for now (a domain model comes next); a second trip on the *same* bus returns `409`; the incoming telemetry queue is unbounded; tokens are demo-grade, not a production auth system.
+**The catalog is data; a trip is a snapshot.** Buses, routes (ordered stops) and students are administered through CRUD endpoints and stored in PostgreSQL. Starting a trip reads the catalog *before* taking the controller lock (so a slow query never stalls other buses) and freezes a `TripPlan`: the route's stops, the roster and each student's pickup/drop-off. Later edits never change a running or finished trip, and `trips` deliberately has no foreign keys into the catalog so history survives deletions. Referential rules live in one place (`CatalogService`), with database foreign keys as a backstop.
+
+**One trip per bus and per route.** A bus cannot drive two trips, and a route cannot have two in progress, so a child is never on two trips at once.
+
+**Known limits.** The catalog has no update endpoints (delete and recreate); boarding is still derived from the telemetry sequence rather than geofencing; parent tokens are demo-grade (one per student), not a production auth system; the incoming telemetry queue is unbounded.
 
 ## Configuration
 
