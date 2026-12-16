@@ -27,6 +27,18 @@ async def test_a_route_needs_two_stops_and_a_unique_id(catalog) -> None:
 
 
 @pytest.mark.asyncio
+async def test_stops_whose_geofences_would_overlap_are_rejected(catalog) -> None:
+    near = Stop("B2", -19.9, -43.9 + 0.0005)  # about 52 m from stop A: fences (50 m) overlap
+    with pytest.raises(CatalogInvalid, match="geofences"):
+        await catalog.create_route(Route("r1", "R1", (STOPS[0], near, STOPS[2])))
+    # Not only neighbours: the last stop looping back next to the first is rejected too.
+    back = Stop("School", -19.9, -43.9 + 0.0005)
+    with pytest.raises(CatalogInvalid, match="geofences"):
+        await catalog.create_route(Route("r1", "R1", (STOPS[0], STOPS[1], back)))
+    assert await catalog.list_routes() == []
+
+
+@pytest.mark.asyncio
 async def test_students_need_a_real_route_and_a_pickup_before_the_school(catalog) -> None:
     await with_route(catalog)
     with pytest.raises(CatalogInvalid):

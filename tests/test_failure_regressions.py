@@ -55,8 +55,8 @@ ROSTER = tuple(
         id=student_id,
         name=student_id,
         parent_token_hash=hash_token(f"{student_id}-token"),
-        pickup_route_index=0,
-        dropoff_route_index=2,
+        pickup_stop=0,
+        dropoff_stop=2,
     )
     for student_id in ("student-1", "student-2")
 )
@@ -70,7 +70,7 @@ def make_controller(dispatcher: FakeDispatcher | None = None) -> TripController:
     return controller
 
 
-# A three-fix route keeps these tests short; the controller only needs its length.
+# Three stops about 1.5 km apart; each fix below sits exactly on a stop.
 ROUTE = [
     {"lat": -19.95, "lon": -43.91},
     {"lat": -19.94, "lon": -43.92},
@@ -79,7 +79,7 @@ ROUTE = [
 
 
 async def start(controller: TripController, bus_id: str = "bus-1"):
-    return await start_demo(controller, ROSTER, bus_id, route_length=len(ROUTE))
+    return await start_demo(controller, ROSTER, bus_id, stops=tuple(ROUTE))
 
 
 @pytest.mark.asyncio
@@ -278,7 +278,7 @@ async def test_only_valid_progress_refreshes_timeout() -> None:
         for telemetry in (
             first,
             {"bus_id": "bus-1", "trip_id": "old-trip", "sequence": 1, **ROUTE[1]},
-            {"bus_id": "bus-1", "trip_id": trip["id"], "sequence": len(ROUTE), **ROUTE[2]},
+            {"bus_id": "bus-1", "trip_id": trip["id"], "sequence": 1.0, **ROUTE[2]},  # not an int
         ):
             await controller._process_location(telemetry)
             assert active.last_progress == progress

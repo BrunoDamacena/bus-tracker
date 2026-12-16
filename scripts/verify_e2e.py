@@ -12,7 +12,8 @@ import httpx
 import websockets
 
 from app.config import Settings
-from app.domain.buses import STEPS_PER_SEGMENT, route_length
+from app.domain.buses import STEPS_PER_SEGMENT
+from app.domain.geo import first_fix_within
 from app.simulation.route import interpolate_route
 
 # (bus, route, [(student, parent token)]): the first student boards at the first stop.
@@ -39,16 +40,16 @@ async def receive_student_events(websocket, student_id: str) -> list[dict]:
             locations.append(event["location"])
 
 
-async def expected_route(client: httpx.AsyncClient, route_id: str) -> list[dict]:
-    stops = (await client.get(f"/routes/{route_id}")).raise_for_status().json()["stops"]
-    return interpolate_route(
-        [{"lat": stop["lat"], "lon": stop["lon"]} for stop in stops], STEPS_PER_SEGMENT
-    )
+async def expected_route(client: httpx.AsyncClient, route_id: str) -> tuple[list[dict], list[dict]]:
+    """The stops the API serves and the GPS fixes a simulated device samples along them."""
+    served = (await client.get(f"/routes/{route_id}")).raise_for_status().json()["stops"]
+    stops = [{"lat": stop["lat"], "lon": stop["lon"]} for stop in served]
+    return stops, interpolate_route(stops, STEPS_PER_SEGMENT)
 
 
 async def receive_trip(client: httpx.AsyncClient, bus_id: str) -> str:
     route_id, students = FLEET[bus_id]
-    route = await expected_route(client, route_id)
+    stops, route = await expected_route(client, route_id)
     started = await client.post("/trips", json={"bus_id": bus_id})
     started.raise_for_status()
     assert started.json()["bus_id"] == bus_id and started.json()["route_id"] == route_id
@@ -76,9 +77,14 @@ async def receive_trip(client: httpx.AsyncClient, bus_id: str) -> str:
             )),
             timeout=timeout,
         )
-        # Each parent receives exactly the fixes from their own pickup stop onward.
+        # Each parent receives the fixes from the first one inside their pickup stop's geofence
+        # up to the first one inside the school's: arriving there completes the trip.
+        arrival = first_fix_within(route, stops[-1])
+        assert arrival is not None
         for locations, pickup in zip(received, pickups, strict=True):
-            assert locations == route[pickup * STEPS_PER_SEGMENT:]
+            boarded = first_fix_within(route, stops[pickup])
+            assert boarded is not None
+            assert locations == route[boarded:arrival + 1]
         assert pickups[0] == 0 and pickups[1] > 0  # one early and one late boarder
     finally:
         for socket in sockets:
@@ -88,7 +94,7 @@ async def receive_trip(client: httpx.AsyncClient, bus_id: str) -> str:
 
 async def main() -> None:
     settings = Settings.from_env()
-    print(f"each trip takes about {route_length(5) * settings.simulation_interval_seconds:.0f}s at "
+    print(f"each trip takes about {4 * STEPS_PER_SEGMENT * settings.simulation_interval_seconds:.0f}s at "
           f"SIMULATION_INTERVAL_SECONDS={settings.simulation_interval_seconds}; "
           "the simulator must use the same value", flush=True)
     async with httpx.AsyncClient(

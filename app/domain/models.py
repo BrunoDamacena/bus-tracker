@@ -19,16 +19,16 @@ class StudentDefinition(TypedDict):
     id: str
     name: str
     parent_token_hash: str
-    pickup_route_index: int
-    dropoff_route_index: int
+    pickup_stop: int
+    dropoff_stop: int
 
 
 class StudentState(TypedDict):
     id: str
     name: str
     status: StudentStatus
-    pickup_route_index: int
-    dropoff_route_index: int
+    pickup_stop: int
+    dropoff_stop: int
 
 
 class TripState(TypedDict):

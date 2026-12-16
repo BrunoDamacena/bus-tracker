@@ -11,7 +11,7 @@ The demo has two buses, each with its own route:
 | `bus-1` | `route-1` Centro-Sul | 5 | Ana, Bruno, Carla (stop 0); Diego, Elisa (1); Felipe, Gabriela, Hugo (2); Isabela, Joao (3) |
 | `bus-2` | `route-2` Pampulha | 4 | Lara, Miguel (stop 0); Nina (1); Otavio (2) |
 
-Demo parent tokens are `<first-name>-parent-token` (Ana is `student-1` / `ana-parent-token`, Diego `student-4` / `diego-parent-token`, Lara `student-11` / `lara-parent-token`). A student receives one location per sampled fix from their pickup stop to the school: on `route-1`, 1201 for Ana, 901 for Diego, 601 for Felipe and 301 for Isabela.
+Demo parent tokens are `<first-name>-parent-token` (Ana is `student-1` / `ana-parent-token`, Diego `student-4` / `diego-parent-token`, Lara `student-11` / `lara-parent-token`). A student receives locations from the first fix inside their pickup stop's geofence until the first fix inside the school's geofence (see [boarding rules](#boarding-and-drop-off)).
 
 ### Managing the catalog
 
@@ -34,7 +34,7 @@ curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/
 | --- | --- |
 | `404` | Unknown ID |
 | `409` | ID already exists; deleting a route that still has students or is a bus's route; deleting a bus or route that has a trip in progress |
-| `422` | Fewer than two stops, coordinates out of range, unknown `route_id`, `pickup_stop` outside `0..stops-2` (the last stop is the school), unsafe ID |
+| `422` | Fewer than two stops, any two stops within 100 m of each other (their 50 m geofences would overlap), coordinates out of range, unknown `route_id`, `pickup_stop` outside `0..stops-2` (the last stop is the school), unsafe ID |
 
 Trips **snapshot** the catalog when they start. Editing or deleting students, buses or routes never changes a trip that is running or already finished; the next trip sees the edits.
 
@@ -94,7 +94,7 @@ Each trip receives a new UUID. Trips are persisted to PostgreSQL (when `DATABASE
 
 ## Telemetry identity and failures
 
-Starting a trip publishes the assignment to `bus/{bus_id}/trip` (QoS 1): `{"trip_id": "<id>", "stops": [{"lat": ..., "lon": ...}, ...], "steps_per_segment": 300}`. The bus samples `steps_per_segment` fixes between consecutive stops, so any route can be driven. The bus reports on `bus/{bus_id}/location`; the bus ID comes from the topic, and a bus can only advance its own active trip. Messages require the active trip ID and a non-negative integer `sequence` (the zero-based interpolated mock-route index). Messages without these fields, from another trip, or from another bus are ignored:
+Starting a trip publishes the assignment to `bus/{bus_id}/trip` (QoS 1): `{"trip_id": "<id>", "stops": [{"lat": ..., "lon": ...}, ...], "steps_per_segment": 300}`. The bus samples `steps_per_segment` fixes between consecutive stops, so any route can be driven. The bus reports on `bus/{bus_id}/location`; the bus ID comes from the topic, and a bus can only advance its own active trip. Messages require the active trip ID and an integer `sequence` that only orders the trip's fixes (a real device needs no knowledge of the route length). Messages without these fields, from another trip, or from another bus are ignored:
 
 ```json
 {"trip_id":"<returned-trip-id>","sequence":0,"lat":-19.9568,"lon":-43.9155}
@@ -110,9 +110,19 @@ Connected parents receive a failure event without GPS or other students' informa
 
 Late connections to failed trips receive their student's current status followed by this failure event. Connections remain open. Normal completion still sends the final location and `DROPPED_OFF`; it does not add a `trip_status` event.
 
-Newer sequences advance the trip even when intermediate messages are missing. Gaps are logged; duplicate, older and out-of-route sequences are ignored without refreshing the timeout. Coordinates no longer need to equal the predefined mock point exactly.
+Newer sequences are accepted even when intermediate messages are missing. Gaps are logged; duplicate and older sequences are ignored without refreshing the timeout.
 
-Crossing a pickup applies `ON_BUS` before broadcasting the received location, including for students sharing that stop. Receiving the final sequence (`1200` for the default route) broadcasts the final location, then sends `DROPPED_OFF` and completes the trip. Missing positions are never invented or replayed. If the final message never arrives, the telemetry timeout still fails the trip. Boarding based on sequence is a simulation rule, not proof of real-world boarding. HTTP and WebSocket location formats are unchanged.
+### Boarding and drop-off
+
+Position, not the sequence, decides what happens. Every stop has a 50 m geofence (`GEOFENCE_RADIUS_M`, a fixed domain rule). The trip keeps a cursor over the route's stops:
+
+- A fix inside the geofence of stop `j` (at or after the cursor) reaches stop `j`. Every `WAITING` student whose pickup stop is `j` or earlier boards: `ON_BUS` is applied before that same fix is broadcast. Students at stops the bus never reported near still board, at the next fence it does reach.
+- Every student on board receives each fix, wherever it is. A fix outside every geofence changes nobody's status.
+- The first fix inside the last stop's (the school's) geofence broadcasts the location, sends `DROPPED_OFF` to everyone on board and completes the trip. Later fixes are ignored.
+- The cursor only moves forward, so GPS jitter around a fence never boards or drops a student twice.
+- Missing positions are never invented or replayed. If the bus never reaches the school, the telemetry timeout fails the trip. HTTP and WebSocket location formats are unchanged.
+
+`pickup_stop` and `dropoff_stop` on a trip's students are stop indexes (they were route sample indexes, `300` per stop, before this change). Known limit: a route that passes through the school's fence before its end would complete early, so routes should not loop back past the school.
 
 Each WebSocket has its own bounded FIFO queue and sender task. State updates only enqueue events; network sends, handshakes and closes occur outside the trip-state lock. Initial status, boarding, locations and drop-off retain their order. Late failure snapshots use the same queue.
 

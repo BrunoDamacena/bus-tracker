@@ -11,7 +11,7 @@ from app.domain.status import StudentStatus, TripStatus
 from app.domain.trips import build_trip
 from app.infrastructure.persistence.memory_catalog import MemoryCatalog
 from app.infrastructure.websockets import WebSocketManager
-from tests.support import ROUTE, STUDENT_DEFINITIONS
+from tests.support import PLAN_1, ROUTE, STUDENT_DEFINITIONS
 
 
 class StubPublisher:
@@ -26,7 +26,7 @@ def make_trip():
     controller = TripController(StubPublisher(), manager)
     controller.trips["trip-a"] = build_trip("trip-a", STUDENT_DEFINITIONS, "bus-1", "route-1")
     controller.trip_definitions["trip-a"] = STUDENT_DEFINITIONS
-    controller.active["bus-1"] = ActiveTrip("trip-a", "bus-1", "route-1", len(ROUTE), 0.0)
+    controller.active["bus-1"] = ActiveTrip("trip-a", "bus-1", "route-1", PLAN_1.stops, 0.0)
     return controller, manager
 
 

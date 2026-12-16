@@ -1,10 +1,11 @@
 """Pure trip rules: no I/O, no asyncio, no locks. Unit-testable in isolation."""
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
-from app.domain.buses import STEPS_PER_SEGMENT, route_length
 from app.domain.catalog import Route, Student
 from app.domain.events import StudentEvent, location_event, status_event
+from app.domain.geo import within_fence
 from app.domain.models import Location, StudentDefinition, TripState
 from app.domain.status import StudentStatus, TripStatus
 
@@ -20,17 +21,15 @@ class TripPlan:
     route_id: str
     stops: tuple[Location, ...]
     definitions: tuple[StudentDefinition, ...]
-    route_length: int
 
 
 def student_definition(student: Student, last_stop: int) -> StudentDefinition:
-    """Stops become route indexes: stop ``k`` is the ``k * STEPS_PER_SEGMENT``-th GPS fix."""
     return StudentDefinition(
         id=student.id,
         name=student.name,
         parent_token_hash=student.parent_token_hash,
-        pickup_route_index=student.pickup_stop * STEPS_PER_SEGMENT,
-        dropoff_route_index=last_stop * STEPS_PER_SEGMENT,
+        pickup_stop=student.pickup_stop,
+        dropoff_stop=last_stop,  # the school: the last stop of every route
     )
 
 
@@ -45,7 +44,6 @@ def plan_trip(bus_id: str, route: Route, students: Sequence[Student]) -> TripPla
         route_id=route.id,
         stops=tuple({"lat": stop.lat, "lon": stop.lon} for stop in route.stops),
         definitions=definitions,
-        route_length=route_length(len(route.stops)),
     )
 
 
@@ -64,33 +62,48 @@ def build_trip(
                 "id": student["id"],
                 "name": student["name"],
                 "status": StudentStatus.WAITING,
-                "pickup_route_index": student["pickup_route_index"],
-                "dropoff_route_index": student["dropoff_route_index"],
+                "pickup_stop": student["pickup_stop"],
+                "dropoff_stop": student["dropoff_stop"],
             }
             for student in definitions
         },
     }
 
 
-def apply_location(
-    trip: TripState, sequence: int, location: Location
-) -> list[tuple[str, StudentEvent]]:
-    """Record an accepted GPS fix and return the ordered (student_id, event) pairs to emit.
+class LocationResult(NamedTuple):
+    emitted: list[tuple[str, StudentEvent]]  # ordered (student_id, event) pairs
+    next_stop: int  # the cursor: the first stop not yet reached
+    completed: bool  # the bus reached the last stop
 
-    Sequence is the mock route index. Crossing a pickup boards the student
-    before that student sees the location; reaching the drop-off sends the final
-    location, then DROPPED_OFF. Missing positions are never synthesized.
+
+def apply_location(
+    trip: TripState, stops: Sequence[Location], next_stop: int, location: Location
+) -> LocationResult:
+    """Record an accepted GPS fix and decide who boards, who sees it and who is dropped off.
+
+    Stops are visited in order. A fix inside the geofence of stop ``j`` (at or after the
+    cursor) reaches stop ``j`` and, if earlier stops were never seen, crosses them too, so
+    students at skipped stops board rather than being stranded. The cursor only moves
+    forward, so GPS jitter around a fence can never board or drop anyone twice. A fix outside
+    every fence only delivers a location to students already on board. At most one fence can
+    contain a fix because routes whose fences overlap are rejected when created.
     """
     trip["current_location"] = location
+    reached = next(
+        (j for j in range(next_stop, len(stops)) if within_fence(location, stops[j])), None
+    )
     emitted: list[tuple[str, StudentEvent]] = []
     for student in trip["students"].values():
         student_id = student["id"]
-        if student["status"] == StudentStatus.WAITING and sequence >= student["pickup_route_index"]:
+        if (student["status"] == StudentStatus.WAITING
+                and reached is not None and student["pickup_stop"] <= reached):
             student["status"] = StudentStatus.ON_BUS
             emitted.append((student_id, status_event(student_id, StudentStatus.ON_BUS)))
-        if student["status"] == StudentStatus.ON_BUS and sequence <= student["dropoff_route_index"]:
+        if student["status"] == StudentStatus.ON_BUS:
             emitted.append((student_id, location_event(student_id, location)))
-        if student["status"] == StudentStatus.ON_BUS and sequence >= student["dropoff_route_index"]:
-            student["status"] = StudentStatus.DROPPED_OFF
-            emitted.append((student_id, status_event(student_id, StudentStatus.DROPPED_OFF)))
-    return emitted
+            if reached is not None and student["dropoff_stop"] <= reached:
+                student["status"] = StudentStatus.DROPPED_OFF
+                emitted.append((student_id, status_event(student_id, StudentStatus.DROPPED_OFF)))
+    if reached is None:
+        return LocationResult(emitted, next_stop, completed=False)
+    return LocationResult(emitted, reached + 1, completed=reached == len(stops) - 1)

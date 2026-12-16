@@ -12,7 +12,7 @@ from app.application.ports import (
 )
 from app.domain.errors import BrokerUnavailable, StudentNotFound, TripInProgress, TripNotFound
 from app.domain.events import trip_status_event
-from app.domain.models import StudentDefinition, StudentState, Telemetry, TripState
+from app.domain.models import Location, StudentDefinition, StudentState, Telemetry, TripState
 from app.domain.status import FAILURE_INTERRUPTED, TripStatus
 from app.domain.tokens import token_matches
 from app.domain.trips import TripPlan, apply_location, build_trip
@@ -28,9 +28,10 @@ class ActiveTrip:
     trip_id: str
     bus_id: str
     route_id: str
-    route_length: int
+    stops: tuple[Location, ...]
     last_progress: float
-    expected_index: int = 0
+    expected_index: int = 0  # the next acceptable telemetry sequence
+    next_stop: int = 0  # geofence cursor: the first stop the bus has not reached yet
     timeout_task: asyncio.Task[None] | None = None
 
 
@@ -89,7 +90,7 @@ class TripController:
             self.trips[trip_id] = build_trip(trip_id, plan.definitions, plan.bus_id, plan.route_id)
             self.trip_definitions[trip_id] = plan.definitions
             active = ActiveTrip(
-                trip_id, plan.bus_id, plan.route_id, plan.route_length,
+                trip_id, plan.bus_id, plan.route_id, plan.stops,
                 asyncio.get_running_loop().time(),
             )
             self.active[plan.bus_id] = active
@@ -257,24 +258,25 @@ class TripController:
                 return
 
             location = {"lat": telemetry["lat"], "lon": telemetry["lon"]}
-            route_index = telemetry["sequence"]
-            if (type(route_index) is not int
-                    or not active.expected_index <= route_index < active.route_length):
+            sequence = telemetry["sequence"]
+            # Sequence only orders a trip's fixes; where the bus is comes from the geofences.
+            if type(sequence) is not int or sequence < active.expected_index:
                 return
 
             trip_id = active.trip_id
-            if route_index > active.expected_index:
+            if sequence > active.expected_index:
                 logger.warning("Trip %s skipped telemetry sequences %s through %s",
-                               trip_id, active.expected_index, route_index - 1)
+                               trip_id, active.expected_index, sequence - 1)
             trip = self.trips[trip_id]
             active.last_progress = asyncio.get_running_loop().time()
 
-            emitted = apply_location(trip, route_index, location)
+            emitted, active.next_stop, completed = apply_location(
+                trip, active.stops, active.next_stop, location
+            )
             for student_id, event in emitted:
                 await self.websockets.broadcast((trip_id, student_id), event)
 
-            active.expected_index = route_index + 1
-            completed = active.expected_index == active.route_length
+            active.expected_index = sequence + 1
             if completed:
                 trip["status"] = TripStatus.COMPLETED
                 del self.active[active.bus_id]

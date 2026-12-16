@@ -45,8 +45,8 @@ class PostgresTripRepository:
                 "name": definition["name"],
                 "parent_token_hash": definition["parent_token_hash"],
                 "status": trip["students"][definition["id"]]["status"].value,
-                "pickup_route_index": definition["pickup_route_index"],
-                "dropoff_route_index": definition["dropoff_route_index"],
+                "pickup_stop": definition["pickup_stop"],
+                "dropoff_stop": definition["dropoff_stop"],
             }
             for definition in definitions
         ]
@@ -83,7 +83,7 @@ class PostgresTripRepository:
                 await session.scalars(
                     select(TripStudentRow)
                     .where(TripStudentRow.trip_id == trip_id)
-                    .order_by(TripStudentRow.pickup_route_index, TripStudentRow.student_id)
+                    .order_by(TripStudentRow.pickup_stop, TripStudentRow.student_id)
                 )
             ).all()
 
@@ -103,8 +103,8 @@ class PostgresTripRepository:
                     "id": s.student_id,
                     "name": s.name,
                     "status": StudentStatus(s.status),
-                    "pickup_route_index": s.pickup_route_index,
-                    "dropoff_route_index": s.dropoff_route_index,
+                    "pickup_stop": s.pickup_stop,
+                    "dropoff_stop": s.dropoff_stop,
                 }
                 for s in students
             },
@@ -114,8 +114,8 @@ class PostgresTripRepository:
                 id=s.student_id,
                 name=s.name,
                 parent_token_hash=s.parent_token_hash,
-                pickup_route_index=s.pickup_route_index,
-                dropoff_route_index=s.dropoff_route_index,
+                pickup_stop=s.pickup_stop,
+                dropoff_stop=s.dropoff_stop,
             )
             for s in students
         )

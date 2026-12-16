@@ -3,9 +3,10 @@
     bus/{bus_id}/location   device -> API   {"trip_id", "sequence", "lat", "lon"}
     bus/{bus_id}/trip       API -> device   {"trip_id", "stops": [{"lat", "lon"}, ...], "steps_per_segment"}
 
-The assignment carries the route's stops. A device samples ``steps_per_segment``
-GPS fixes between consecutive stops, and ``sequence`` is the zero-based index of
-a fix in that sampled route (boarding is derived from it until geofencing lands).
+The assignment carries the route's stops. A simulated device samples
+``steps_per_segment`` GPS fixes between consecutive stops. ``sequence`` only orders
+a trip's fixes (any increasing integer); boarding and drop-off come from geofences
+around the stops, never from the sequence.
 """
 import json
 import math
@@ -47,11 +48,6 @@ def bus_id_from_trip_topic(topic: str) -> str | None:
 def is_valid_coordinate(lat: float, lon: float) -> bool:
     return (math.isfinite(lat) and math.isfinite(lon)
             and -90 <= lat <= 90 and -180 <= lon <= 180)
-
-
-def route_length(stop_count: int, steps_per_segment: int = STEPS_PER_SEGMENT) -> int:
-    """Number of GPS fixes along a route with ``stop_count`` stops."""
-    return (stop_count - 1) * steps_per_segment + 1
 
 
 @dataclass(frozen=True)

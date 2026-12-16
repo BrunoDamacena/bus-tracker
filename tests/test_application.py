@@ -72,8 +72,8 @@ def test_students_created_through_the_api_ride_and_authenticate(monkeypatch) -> 
         trip = created.json()
         assert trip["route_id"] == "mini"
         assert list(trip["students"]) == ["custom"]
-        assert trip["students"]["custom"]["pickup_route_index"] == 300
-        assert trip["students"]["custom"]["dropoff_route_index"] == 600
+        assert trip["students"]["custom"]["pickup_stop"] == 1
+        assert trip["students"]["custom"]["dropoff_stop"] == 2
         assert "parent_token" not in trip["students"]["custom"]
         path = f"/trips/{trip['id']}/students/custom"
         assert client.get(path, headers={"X-Parent-Token": "marina-token"}).status_code == 200
