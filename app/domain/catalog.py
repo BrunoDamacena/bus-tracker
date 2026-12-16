@@ -35,4 +35,14 @@ class Student:
     name: str
     route_id: str
     pickup_stop: int  # index into the route's stops; never the last one (the school)
-    parent_token_hash: str
+
+
+@dataclass(frozen=True)
+class Guardian:
+    """A parent or guardian account: signs in with email and password, sees only linked students."""
+
+    id: str
+    name: str
+    email: str  # stored lowercase
+    password_hash: str
+    student_ids: tuple[str, ...]

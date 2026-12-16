@@ -56,6 +56,8 @@ services:
       DATABASE_URL: postgresql://bus:bus@postgres:5432/bus
       MQTT_HOST: mosquitto
       ADMIN_TOKEN: ${ADMIN_TOKEN:-demo-admin-token}
+      # Signs parent access tokens. The default is for the local demo only: set your own.
+      JWT_SECRET: ${JWT_SECRET:-demo-jwt-secret-change-me-0123456789abcdef}
     depends_on:
       migrate:
         condition: service_completed_successfully

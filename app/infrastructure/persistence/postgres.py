@@ -43,7 +43,6 @@ class PostgresTripRepository:
                 "trip_id": trip["id"],
                 "student_id": definition["id"],
                 "name": definition["name"],
-                "parent_token_hash": definition["parent_token_hash"],
                 "status": trip["students"][definition["id"]]["status"].value,
                 "pickup_stop": definition["pickup_stop"],
                 "dropoff_stop": definition["dropoff_stop"],
@@ -113,7 +112,6 @@ class PostgresTripRepository:
             StudentDefinition(
                 id=s.student_id,
                 name=s.name,
-                parent_token_hash=s.parent_token_hash,
                 pickup_stop=s.pickup_stop,
                 dropoff_stop=s.dropoff_stop,
             )

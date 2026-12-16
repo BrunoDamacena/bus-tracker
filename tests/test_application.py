@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 import app.main as application
 from app.config import Settings
+from tests.support import login
 
 
 class StubMQTT:
@@ -64,8 +65,11 @@ def test_students_created_through_the_api_ride_and_authenticate(monkeypatch) -> 
         assert client.post("/buses", headers=ADMIN_HEADERS,
                            json={"id": "bus-9", "name": "Nine", "route_id": "mini"}).status_code == 201
         student = {"id": "custom", "name": "Marina", "route_id": "mini",
-                   "pickup_stop": 1, "parent_token": "marina-token"}
+                   "pickup_stop": 1}
         assert client.post("/students", headers=ADMIN_HEADERS, json=student).status_code == 201
+        guardian = {"id": "marina-mom", "name": "Mom", "email": "mom@example.com",
+                    "password": "marina-password", "student_ids": ["custom"]}
+        assert client.post("/guardians", headers=ADMIN_HEADERS, json=guardian).status_code == 201
 
         created = client.post("/trips", headers=ADMIN_HEADERS, json={"bus_id": "bus-9"})
         assert created.status_code == 201
@@ -74,10 +78,10 @@ def test_students_created_through_the_api_ride_and_authenticate(monkeypatch) -> 
         assert list(trip["students"]) == ["custom"]
         assert trip["students"]["custom"]["pickup_stop"] == 1
         assert trip["students"]["custom"]["dropoff_stop"] == 2
-        assert "parent_token" not in trip["students"]["custom"]
         path = f"/trips/{trip['id']}/students/custom"
-        assert client.get(path, headers={"X-Parent-Token": "marina-token"}).status_code == 200
-        assert client.get(path, headers={"X-Parent-Token": "wrong"}).status_code == 403
+        mom = login(client, "mom@example.com", "marina-password")
+        assert client.get(path, headers=mom).status_code == 200
+        assert client.get(path, headers=login(client)).status_code == 403  # not Maria's child
 
 
 def test_disconnected_broker_maps_to_service_unavailable(monkeypatch) -> None:

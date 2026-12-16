@@ -18,10 +18,12 @@ from app.simulation.route import interpolate_route
 
 DEMO_SEGMENTS = 4  # route-1 has five stops; used only for the printed duration estimate
 
-# (bus, route, [(student, parent token)]): the first student boards at the first stop.
+DEMO_PASSWORD = "demo-password"  # every seeded guardian (see app/seed.py)
+
+# bus -> (route, [(student, guardian email)]): the first student boards at the first stop.
 FLEET = {
-    "bus-1": ("route-1", [("student-1", "ana-parent-token"), ("student-4", "diego-parent-token")]),
-    "bus-2": ("route-2", [("student-11", "lara-parent-token"), ("student-13", "nina-parent-token")]),
+    "bus-1": ("route-1", [("student-1", "maria@example.com"), ("student-4", "carlos@example.com")]),
+    "bus-2": ("route-2", [("student-11", "fernanda@example.com"), ("student-13", "tiago@example.com")]),
 }
 
 
@@ -63,11 +65,18 @@ async def receive_trip(client: httpx.AsyncClient, bus_id: str) -> str:
     sockets = []
     pickups = []
     try:
-        for student_id, token in students:
+        for student_id, email in students:
             student = (await client.get(f"/students/{student_id}")).raise_for_status().json()
             pickups.append(student["pickup_stop"])
+            # A parent signs in, then follows their child with the bearer token (browsers pass
+            # it as a query parameter, since they cannot set WebSocket headers).
+            login = await client.post("/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+            login.raise_for_status()
+            token = login.json()["access_token"]
+            children = (await client.get("/me/students", headers={"Authorization": f"Bearer {token}"}))
+            assert any(c["id"] == student_id and c["active_trip_id"] == trip_id for c in children.json())
             sockets.append(await websockets.connect(
-                f"{ws_base_url}/trips/{trip_id}/students/{student_id}/location?parent_token={token}"
+                f"{ws_base_url}/trips/{trip_id}/students/{student_id}/location?access_token={token}"
             ))
         # The bus is busy, and so is its route.
         assert (await client.post("/trips", json={"bus_id": bus_id})).status_code == 409

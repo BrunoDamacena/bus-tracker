@@ -1,10 +1,10 @@
 import asyncio
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
     Depends,
     FastAPI,
-    Header,
     HTTPException,
     Request,
     WebSocket,
@@ -12,12 +12,14 @@ from fastapi import (
     status,
 )
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.api.admin import create_admin_router
-from app.api.auth import admin_dependency
-from app.api.schemas import StartTripRequest
+from app.api.auth import InvalidToken, TokenService, admin_dependency, unauthorized
+from app.api.schemas import ChildView, LoginRequest, StartTripRequest, TokenResponse
 from app.application.catalog import CatalogService
 from app.application.trips import TripController
+from app.domain.catalog import Guardian
 from app.domain.errors import (
     BrokerUnavailable,
     CatalogConflict,
@@ -29,6 +31,7 @@ from app.domain.errors import (
 )
 from app.domain.events import status_event, trip_status_event
 from app.domain.models import StudentState, TripState
+from app.domain.passwords import DUMMY_HASH, verify_password
 from app.domain.status import TripStatus
 from app.infrastructure.websockets import WebSocketManager
 
@@ -58,6 +61,7 @@ def create_router(
     websockets: WebSocketManager,
     catalog: CatalogService,
     admin_token: str,
+    tokens: TokenService,
 ) -> APIRouter:
     router = APIRouter()
     require_admin = admin_dependency(admin_token)
@@ -75,17 +79,71 @@ def create_router(
         await controller.load_trip(trip_id)
         return controller.snapshot(trip_id)
 
+    bearer = HTTPBearer(auto_error=False)
+
+    async def guardian_for(token: str | None) -> tuple[Guardian, float]:
+        """Verify the token, then load the guardian: deleted accounts stop working at once.
+
+        Returns the guardian and the seconds the token remains valid.
+        """
+        if not token:
+            raise unauthorized()
+        try:
+            claims = tokens.verify(token)
+        except InvalidToken:
+            raise unauthorized("Invalid or expired token") from None
+        guardian = await catalog.find_guardian(claims.guardian_id)
+        if guardian is None:
+            raise unauthorized("Invalid or expired token")
+        return guardian, tokens.seconds_left(claims)
+
+    def require_link(guardian: Guardian, student_id: str) -> None:
+        if student_id not in guardian.student_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized for this student"
+            )
+
+    async def current_guardian(
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    ) -> Guardian:
+        return (await guardian_for(credentials.credentials if credentials else None))[0]
+
+    @router.post("/auth/login")
+    async def login(body: LoginRequest) -> TokenResponse:
+        guardian = await catalog.find_guardian_by_email(body.email)
+        # Always verify against a hash, in a thread: a wrong password and an unknown email look
+        # the same (message and timing), and scrypt never blocks the event loop.
+        valid = await asyncio.to_thread(
+            verify_password, body.password, guardian.password_hash if guardian else DUMMY_HASH
+        )
+        if guardian is None or not valid:
+            raise unauthorized("Invalid email or password")
+        return TokenResponse(
+            access_token=tokens.issue(guardian.id), expires_in=tokens.ttl_seconds
+        )
+
+    @router.get("/me/students")
+    async def my_students(
+        guardian: Annotated[Guardian, Depends(current_guardian)],
+    ) -> list[ChildView]:
+        children = await catalog.students_of(guardian)
+        return [
+            ChildView(
+                id=s.id, name=s.name, route_id=s.route_id, pickup_stop=s.pickup_stop,
+                active_trip_id=controller.active_trip_id_on_route(s.route_id),
+            )
+            for s in children
+        ]
+
     @router.get("/trips/{trip_id}/students/{student_id}")
     async def get_student(
         trip_id: str,
         student_id: str,
-        x_parent_token: str = Header(alias="X-Parent-Token"),
+        guardian: Annotated[Guardian, Depends(current_guardian)],
     ) -> StudentState:
+        # Authorize before touching the trip, so an unlinked guardian learns nothing about it.
+        require_link(guardian, student_id)
         await controller.load_trip(trip_id)
-        if not controller.parent_is_authorized(trip_id, student_id, x_parent_token):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized for this student"
-            )
         return controller.student_snapshot(trip_id, student_id)
 
     @router.websocket("/trips/{trip_id}/students/{student_id}/location")
@@ -93,18 +151,34 @@ def create_router(
         websocket: WebSocket,
         trip_id: str,
         student_id: str,
-        parent_token: str,
     ) -> None:
-        await controller.load_trip(trip_id)
-        if not controller.parent_is_authorized(trip_id, student_id, parent_token):
+        # Browsers cannot set headers on a WebSocket, so the token may also be a query parameter.
+        header = websocket.headers.get("authorization", "")
+        token = (
+            header[7:] if header[:7].lower() == "bearer "
+            else websocket.query_params.get("access_token")
+        )
+        try:
+            guardian, seconds_left = await guardian_for(token)
+            require_link(guardian, student_id)
+        except HTTPException:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION, reason="Not authorized for this student"
+            )
+            return
+        await controller.load_trip(trip_id)
+        try:
+            controller.student_snapshot(trip_id, student_id)
+        except (TripNotFound, StudentNotFound):
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Student is not on this trip"
             )
             return
 
         key = (trip_id, student_id)
         sender = None
         receiver = None
+        expiry = None
         try:
             await websockets.accept(websocket)
             async with controller.student_subscription(trip_id, student_id) as student:
@@ -121,18 +195,27 @@ def create_router(
                     await websocket.receive_text()
 
             receiver = asyncio.create_task(receive_messages())
-            done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+            # An open socket must not outlive the token that opened it.
+            expiry = asyncio.create_task(asyncio.sleep(seconds_left))
+            done, _ = await asyncio.wait(
+                (sender, receiver, expiry), return_when=asyncio.FIRST_COMPLETED
+            )
+            if expiry in done:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Token expired")
             for task in done:
                 await task
         except (TimeoutError, WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:
             websockets.disconnect(key, websocket)
-            if receiver is not None:
-                receiver.cancel()
+            for pending in (receiver, expiry):
+                if pending is not None:
+                    pending.cancel()
             try:
-                await asyncio.gather(*(task for task in (sender, receiver) if task is not None),
-                                     return_exceptions=True)
+                await asyncio.gather(
+                    *(task for task in (sender, receiver, expiry) if task is not None),
+                    return_exceptions=True,
+                )
             except asyncio.CancelledError:
                 # The ASGI server may cancel the handler during disconnect.
                 # Remaining sender cleanup is bounded and tracked by the manager.

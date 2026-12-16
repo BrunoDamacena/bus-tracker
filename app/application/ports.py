@@ -2,7 +2,7 @@
 from collections.abc import Sequence
 from typing import Protocol, TypeVar
 
-from app.domain.catalog import Bus, Route, Student
+from app.domain.catalog import Bus, Guardian, Route, Student
 from app.domain.events import StudentEvent
 from app.domain.models import Location, StudentDefinition, TripState
 
@@ -56,6 +56,12 @@ class StudentStore(Store[Student], Protocol):
     async def on_route(self, route_id: str) -> Sequence[Student]: ...
 
 
+class GuardianStore(Store[Guardian], Protocol):
+    async def by_email(self, email: str) -> Guardian | None: ...
+
+    async def with_student(self, student_id: str) -> Sequence[Guardian]: ...
+
+
 class CatalogRepository(Protocol):
     # Read-only members, so concrete stores (subtypes) satisfy the protocol.
     @property
@@ -66,3 +72,6 @@ class CatalogRepository(Protocol):
 
     @property
     def students(self) -> StudentStore: ...
+
+    @property
+    def guardians(self) -> GuardianStore: ...

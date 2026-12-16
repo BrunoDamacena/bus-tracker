@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 import app.main as application
 from app.config import Settings
+from tests.support import login
 from tests.test_application import ADMIN_HEADERS, StubMQTT
 
 ROUTE = {"id": "mini", "name": "Mini", "stops": [
@@ -58,20 +59,25 @@ def test_validation_errors_are_422(client) -> None:
     assert client.post("/routes", headers=ADMIN_HEADERS, json=short).status_code == 422
     bad_coordinate = {**ROUTE, "stops": [*ROUTE["stops"][:2], {"name": "X", "lat": 99, "lon": 0}]}
     assert client.post("/routes", headers=ADMIN_HEADERS, json=bad_coordinate).status_code == 422
-    orphan = {"id": "s", "name": "S", "route_id": "nope", "pickup_stop": 0, "parent_token": "t"}
+    orphan = {"id": "s", "name": "S", "route_id": "nope", "pickup_stop": 0}
     assert client.post("/students", headers=ADMIN_HEADERS, json=orphan).status_code == 422
     unsafe = {**orphan, "id": "a/b"}
     assert client.post("/students", headers=ADMIN_HEADERS, json=unsafe).status_code == 422
 
 
-def test_parent_tokens_are_never_returned(client) -> None:
-    created = client.post("/students", headers=ADMIN_HEADERS, json={
-        "id": "s", "name": "S", "route_id": "route-1", "pickup_stop": 0, "parent_token": "secret-123",
+def test_guardian_passwords_and_hashes_are_never_returned(client) -> None:
+    created = client.post("/guardians", headers=ADMIN_HEADERS, json={
+        "id": "g", "name": "G", "email": "G@Example.com", "password": "secret-123",
+        "student_ids": ["student-1", "student-1"],
     })
     assert created.status_code == 201
-    for response in (created, client.get("/students/s", headers=ADMIN_HEADERS),
-                     client.get("/students", headers=ADMIN_HEADERS)):
-        assert "secret-123" not in response.text and "token" not in response.text
+    assert created.json() == {
+        "id": "g", "name": "G", "email": "g@example.com", "student_ids": ["student-1"],
+    }
+    for response in (created, client.get("/guardians/g", headers=ADMIN_HEADERS),
+                     client.get("/guardians", headers=ADMIN_HEADERS)):
+        assert "secret-123" not in response.text and "scrypt" not in response.text
+        assert "password" not in response.text.replace('"password_hash"', "")
 
 
 def test_deleting_a_bus_or_route_with_a_trip_in_progress_is_a_conflict(client) -> None:
@@ -91,13 +97,14 @@ def test_one_trip_per_route_even_on_a_different_bus(client) -> None:
 def test_a_running_trip_is_a_snapshot_unaffected_by_catalog_edits(client) -> None:
     trip = client.post("/trips", headers=ADMIN_HEADERS, json={"bus_id": "bus-1"}).json()
     trip_id = trip["id"]
+    maria = login(client)
 
     client.post("/students", headers=ADMIN_HEADERS, json={
-        "id": "late", "name": "Late", "route_id": "route-1", "pickup_stop": 0, "parent_token": "t",
+        "id": "late", "name": "Late", "route_id": "route-1", "pickup_stop": 0,
     })
     assert client.delete("/students/student-1", headers=ADMIN_HEADERS).status_code == 204
 
     after = client.get(f"/trips/{trip_id}", headers=ADMIN_HEADERS).json()
     assert sorted(after["students"]) == sorted(trip["students"])  # no "late", still has student-1
-    ana = client.get(f"/trips/{trip_id}/students/student-1", headers={"X-Parent-Token": "ana-parent-token"})
-    assert ana.status_code == 200
+    # The trip still lists them, but deleting the student removed the guardian's link.
+    assert client.get(f"/trips/{trip_id}/students/student-1", headers=maria).status_code == 403

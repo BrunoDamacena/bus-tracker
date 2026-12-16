@@ -9,8 +9,7 @@ from app.domain.events import StudentEvent
 from app.domain.geo import first_fence_reached, first_fix_within
 from app.domain.models import Location, StudentDefinition
 from app.domain.status import StudentStatus, TripStatus
-from app.domain.tokens import hash_token
-from tests.support import ARRIVAL, PLAN_1, ROUTE, STUDENT_DEFINITIONS, start_demo
+from tests.support import ARRIVAL, PLAN_1, ROUTE, start_demo
 
 
 class FakeMQTT:
@@ -127,7 +126,6 @@ async def test_start_accepts_a_custom_student_roster() -> None:
     custom_student = StudentDefinition(
         id="custom-student",
         name="Marina",
-        parent_token_hash=hash_token("marina-token"),
         pickup_stop=2,
         dropoff_stop=4,
     )
@@ -135,29 +133,20 @@ async def test_start_accepts_a_custom_student_roster() -> None:
     state = await start_demo(controller, (custom_student,))
 
     assert list(state["students"]) == ["custom-student"]
-    assert controller.parent_is_authorized(
-        state["id"], "custom-student", "marina-token"
-    )
     await controller.stop()
 
 
 @pytest.mark.asyncio
-async def test_parent_authorization_is_trip_specific() -> None:
+async def test_a_route_reports_its_running_trip() -> None:
     controller = make_controller()
-    first = await start_demo(controller)
-    controller.active.clear()
-    second = await start_demo(controller, STUDENT_DEFINITIONS)
+    assert controller.active_trip_id_on_route("route-of-bus-1") is None
 
-    assert controller.parent_is_authorized(
-        first["id"], "student-1", "ana-parent-token"
-    )
-    assert not controller.parent_is_authorized(
-        first["id"], "student-2", "ana-parent-token"
-    )
-    assert controller.parent_is_authorized(
-        second["id"], "student-1", "ana-parent-token"
-    )
+    trip = await start_demo(controller)
+
+    assert controller.active_trip_id_on_route("route-of-bus-1") == trip["id"]
+    assert controller.active_trip_id_on_route("other-route") is None
     await controller.stop()
+
 
 
 def test_unknown_trip_returns_not_found() -> None:

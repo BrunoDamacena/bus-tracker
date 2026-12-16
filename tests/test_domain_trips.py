@@ -6,7 +6,6 @@ from app.domain.catalog import Route, Stop, Student
 from app.domain.events import location_event, status_event
 from app.domain.models import StudentDefinition
 from app.domain.status import StudentStatus
-from app.domain.tokens import hash_token, token_matches
 from app.domain.trips import apply_location, build_trip, plan_trip
 
 # Three stops about 1.1 km apart on the equator.
@@ -21,7 +20,7 @@ BETWEEN = {"lat": 0.0, "lon": 0.005}
 
 def definition(student_id: str, pickup: int, dropoff: int) -> StudentDefinition:
     return StudentDefinition(
-        id=student_id, name=student_id, parent_token_hash=hash_token(student_id),
+        id=student_id, name=student_id,
         pickup_stop=pickup, dropoff_stop=dropoff,
     )
 
@@ -96,12 +95,6 @@ def test_the_cursor_only_moves_forward_so_jitter_cannot_repeat_a_transition() ->
     assert after_again == after_behind == 2
 
 
-def test_token_hashes_are_not_plaintext_and_verify() -> None:
-    assert hash_token("secret") != "secret"
-    assert token_matches("secret", hash_token("secret"))
-    assert not token_matches("other", hash_token("secret"))
-
-
 # --- trip plans and the assignment contract ---
 
 SCHOOL_ROUTE = Route("r", "R", (Stop("A", 1, 1), Stop("B", 2, 2), Stop("School", 3, 3)))
@@ -109,8 +102,8 @@ SCHOOL_ROUTE = Route("r", "R", (Stop("A", 1, 1), Stop("B", 2, 2), Stop("School",
 
 def test_plan_orders_students_by_pickup_and_drops_everyone_at_the_last_stop() -> None:
     students = [
-        Student("s2", "Two", "r", 1, "h2"),
-        Student("s1", "One", "r", 0, "h1"),
+        Student("s2", "Two", "r", 1),
+        Student("s1", "One", "r", 0),
     ]
 
     plan = plan_trip("bus-1", SCHOOL_ROUTE, students)
@@ -122,10 +115,10 @@ def test_plan_orders_students_by_pickup_and_drops_everyone_at_the_last_stop() ->
 
 
 def test_plan_is_a_snapshot_independent_of_later_catalog_edits() -> None:
-    students = [Student("s1", "One", "r", 0, "h1")]
+    students = [Student("s1", "One", "r", 0)]
     plan = plan_trip("bus-1", SCHOOL_ROUTE, students)
 
-    students.append(Student("s2", "Two", "r", 0, "h2"))  # an "edit" after planning
+    students.append(Student("s2", "Two", "r", 0))  # an "edit" after planning
 
     assert [d["id"] for d in plan.definitions] == ["s1"]
 

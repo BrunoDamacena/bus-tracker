@@ -32,7 +32,7 @@ async def repository():
 
 
 @pytest.mark.asyncio
-async def test_round_trip_preserves_state_and_hashes_tokens(repository) -> None:
+async def test_round_trip_preserves_state_and_(repository) -> None:
     trip = build_trip("trip-1", STUDENT_DEFINITIONS, "bus-7", "route-7")
     trip["current_location"] = {"lat": -19.9, "lon": -43.9}
     trip["students"]["student-1"]["status"] = StudentStatus.ON_BUS
@@ -45,9 +45,6 @@ async def test_round_trip_preserves_state_and_hashes_tokens(repository) -> None:
     assert loaded == trip
     assert loaded["bus_id"] == "bus-7" and loaded["route_id"] == "route-7"
     assert {d["id"] for d in definitions} == {d["id"] for d in STUDENT_DEFINITIONS}
-    async with repository.engine.connect() as connection:
-        tokens = (await connection.execute(text("SELECT parent_token_hash FROM trip_students"))).scalars()
-        assert all(len(value) == 64 and "token" not in value for value in tokens)
 
 
 @pytest.mark.asyncio
@@ -111,5 +108,4 @@ async def test_history_survives_a_new_controller(repository) -> None:
     restored = second.snapshot(trip["id"])
     assert restored["status"] is TripStatus.FAILED
     assert restored["failure_reason"] == "INTERRUPTED"
-    assert second.parent_is_authorized(trip["id"], "student-1", "ana-parent-token")
-    assert not second.parent_is_authorized(trip["id"], "student-1", "wrong")
+    assert second.student_snapshot(trip["id"], "student-1")["status"] is StudentStatus.WAITING
