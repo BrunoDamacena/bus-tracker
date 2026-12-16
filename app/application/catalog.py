@@ -1,8 +1,10 @@
 """Catalog rules: referential integrity and trip planning, independent of storage."""
+import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
 
 from app.application.ports import CatalogRepository, Store, T
-from app.domain.catalog import Bus, Route, Student
+from app.domain.catalog import Bus, Guardian, Route, Student
 from app.domain.errors import CatalogConflict, CatalogInvalid, CatalogNotFound
 from app.domain.geo import GEOFENCE_RADIUS_M, fences_overlap
 from app.domain.trips import TripPlan, plan_trip
@@ -61,6 +63,63 @@ class CatalogService:
     async def delete_student(self, student_id: str) -> None:
         if not await self.repo.students.delete(student_id):
             raise CatalogNotFound("Student not found")
+        # The database cascades this too; doing it here keeps every backend identical.
+        for guardian in await self.repo.guardians.with_student(student_id):
+            remaining = tuple(s for s in guardian.student_ids if s != student_id)
+            await self.repo.guardians.save(replace(guardian, student_ids=remaining))
+
+    async def create_guardian(self, guardian: Guardian) -> Guardian:
+        if await self.repo.guardians.get(guardian.id) is not None:
+            raise CatalogConflict(f"Guardian {guardian.id} already exists")
+        if await self.repo.guardians.by_email(guardian.email) is not None:
+            raise CatalogConflict("A guardian with this email already exists")
+        await self._require_students(guardian.student_ids)
+        await self.repo.guardians.save(guardian)
+        return guardian
+
+    async def delete_guardian(self, guardian_id: str) -> None:
+        if not await self.repo.guardians.delete(guardian_id):
+            raise CatalogNotFound("Guardian not found")
+
+    async def link_student(self, guardian_id: str, student_id: str) -> Guardian:
+        guardian = await self.get_guardian(guardian_id)
+        await self._require_students((student_id,))
+        if student_id not in guardian.student_ids:
+            guardian = replace(guardian, student_ids=(*guardian.student_ids, student_id))
+            await self.repo.guardians.save(guardian)
+        return guardian
+
+    async def unlink_student(self, guardian_id: str, student_id: str) -> Guardian:
+        guardian = await self.get_guardian(guardian_id)
+        if student_id not in guardian.student_ids:
+            raise CatalogNotFound("Guardian is not linked to this student")
+        guardian = replace(
+            guardian, student_ids=tuple(s for s in guardian.student_ids if s != student_id)
+        )
+        await self.repo.guardians.save(guardian)
+        return guardian
+
+    async def _require_students(self, student_ids: Sequence[str]) -> None:
+        for student_id in student_ids:
+            if await self.repo.students.get(student_id) is None:
+                raise CatalogInvalid(f"Unknown student {student_id}")
+
+    async def list_guardians(self) -> Sequence[Guardian]:
+        return await self.repo.guardians.list()
+
+    async def get_guardian(self, guardian_id: str) -> Guardian:
+        return await self._require(self.repo.guardians, guardian_id, "Guardian")
+
+    async def find_guardian(self, guardian_id: str) -> Guardian | None:
+        return await self.repo.guardians.get(guardian_id)
+
+    async def find_guardian_by_email(self, email: str) -> Guardian | None:
+        return await self.repo.guardians.by_email(email)
+
+    async def students_of(self, guardian: Guardian) -> list[Student]:
+        """The guardian's students, in their own order (links removed meanwhile are skipped)."""
+        found = await asyncio.gather(*(self.repo.students.get(s) for s in guardian.student_ids))
+        return [s for s in found if s is not None]
 
     async def list_routes(self) -> Sequence[Route]:
         return await self.repo.routes.list()

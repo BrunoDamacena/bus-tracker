@@ -30,7 +30,7 @@ flowchart LR
 - **Geofenced boarding.** Boarding and drop-off are a pure function of the bus's position against 50 m fences around the route's stops, with a forward-only cursor so GPS jitter can't repeat a transition.
 - **Many buses at once.** One active trip per bus, keyed by `bus_id`; topics are per bus (`bus/{id}/location`), and a bus can only report on its own trip. The bus simulator is a separate process that talks to the API only through the broker, exactly as a real device would.
 - **A real domain model.** Buses, routes with ordered stops and students live in PostgreSQL behind admin CRUD; trips snapshot the catalog when they start, so edits never rewrite history or a running trip.
-- **Authorization by scope.** Admin and parent credentials are separate; a parent only ever sees their own student, and only during that student's on-board window.
+- **Real parent auth.** Guardians sign in with email and password (scrypt, verified off the event loop, no user enumeration) and get short-lived HS256 JWTs. Guardian-to-student links live in PostgreSQL and are checked on every request, so unlinking or deleting takes effect immediately. A parent only ever sees their own children, and only during that child's on-board window; admin credentials are separate.
 - **Persistence without hurting the hot path.** PostgreSQL (SQLAlchemy 2 async, asyncpg, Alembic migrations) behind a repository port. See [design decisions](#design-decisions).
 - **Layered, testable code.** Pure domain rules, a ports-and-adapters application layer, and a composition root. 90+ tests, strict mypy, ruff, CI with a real Postgres.
 
@@ -64,8 +64,10 @@ Interactive docs: <http://localhost:8000/docs>. Start a trip and follow it:
 
 ```bash
 curl -X POST -H "X-Admin-Token: demo-admin-token" http://localhost:8000/trips
-# then connect a parent:
-# ws://localhost:8000/trips/{trip_id}/students/student-1/location?parent_token=ana-parent-token
+# a parent signs in, then follows their child (see docs/api.md):
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"email":"maria@example.com","password":"demo-password"}' http://localhost:8000/auth/login
+# ws://localhost:8000/trips/{trip_id}/students/student-1/location?access_token=<jwt>
 ```
 
 The full contract (endpoints, WebSocket events, failure semantics, demo roster) is in [docs/api.md](docs/api.md).
@@ -80,7 +82,7 @@ app/
 │   ├── trips.py             #   TripPlan, plan_trip, apply_location (boarding / drop-off rules)
 │   ├── catalog.py           #   Bus, Route, Stop, Student
 │   ├── buses.py             #   MQTT topics and the trip-assignment payload
-│   ├── models.py, events.py, status.py, errors.py, tokens.py
+│   ├── models.py, events.py, status.py, errors.py, passwords.py
 ├── application/
 │   ├── trips.py             # TripController: lock, lifecycle, timeouts, failure handling
 │   ├── catalog.py           # CatalogService: integrity rules and trip planning
@@ -107,7 +109,7 @@ Dependencies point inward: `domain` imports nothing from the project; `applicati
 
 **Restart reconciliation.** Active-trip tracking (timeouts, expected sequence) lives in the API process, so a trip left `IN_PROGRESS` by a dead process can never be tracked again. On startup those rows are marked `FAILED` / `INTERRUPTED`. Persisted trips are loaded read-through into memory on first access, so the existing synchronous accessors keep working.
 
-**Credentials at rest.** Parent tokens are stored as SHA-256 digests (they are high-entropy bearer tokens, so a slow KDF adds nothing) and compared in constant time.
+**Credentials at rest.** Guardian passwords are stored as self-describing scrypt hashes (stdlib, no extra dependency; cost parameters live in the hash so they can be raised later) and compared in constant time. Access tokens are never stored.
 
 **One lock, no awaits on foreign tasks under it.** State transitions happen under a single lock; network sends only enqueue. Failure cleanup awaits tasks outside the lock to avoid self-deadlock.
 
@@ -119,7 +121,7 @@ Dependencies point inward: `domain` imports nothing from the project; `applicati
 
 **One trip per bus and per route.** A bus cannot drive two trips, and a route cannot have two in progress, so a child is never on two trips at once.
 
-**Known limits.** The catalog has no update endpoints (delete and recreate); boarding uses geofences only (no explicit driver events); parent tokens are demo-grade (one per student), not a production auth system; the incoming telemetry queue is unbounded.
+**Known limits.** The catalog has no update endpoints (delete and recreate); boarding uses geofences only (no explicit driver events); no OIDC, refresh tokens or login rate limiting (demo-grade auth); the incoming telemetry queue is unbounded.
 
 ## Configuration
 
@@ -130,6 +132,8 @@ Copy `.env.example` to `.env`. Shell variables take precedence. Restart the API 
 | `DATABASE_URL` | unset | PostgreSQL URL (`postgresql://…`). Unset keeps trips in memory only |
 | `MQTT_HOST` / `MQTT_PORT` | `localhost` / `1883` | Broker (`mosquitto` inside compose) |
 | `ADMIN_TOKEN` | `demo-admin-token` | Admin endpoints and the verifier |
+| `JWT_SECRET` | random per process | Signs parent access tokens (32+ characters) |
+| `ACCESS_TOKEN_TTL_SECONDS` | `3600` | Parent access token lifetime |
 | `SIMULATION_INTERVAL_SECONDS` | `1` | Interval between GPS updates (read by the simulator process) |
 | `TELEMETRY_TIMEOUT_SECONDS` | `10` | Max time without accepted GPS progress, including startup |
 | `WEBSOCKET_QUEUE_SIZE` | `128` | Pending events per WebSocket connection |
@@ -155,7 +159,7 @@ alembic upgrade head && pytest -q
 
 The integration tests truncate `trips`, so point them at a test database, not one you care about.
 
-**End-to-end** (real broker, API and simulator; two sequential trips, then two buses driving concurrently; overlapping-trip protection per bus; separate parent windows). Use the fast interval so a trip takes seconds instead of 20 minutes:
+**End-to-end** (real broker, API and simulator; two sequential trips, then two buses driving concurrently; overlapping-trip protection per bus; guardians sign in and follow only their own child). Use the fast interval so a trip takes seconds instead of 20 minutes:
 
 ```bash
 SIMULATION_INTERVAL_SECONDS=0.01 docker compose --profile app up --build -d

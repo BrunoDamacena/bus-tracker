@@ -2,9 +2,9 @@
 from collections.abc import Sequence
 from typing import Generic, TypeVar
 
-from app.domain.catalog import Bus, Route, Student
+from app.domain.catalog import Bus, Guardian, Route, Student
 
-T = TypeVar("T", Bus, Route, Student)
+T = TypeVar("T", Bus, Route, Student, Guardian)
 
 
 class MemoryStore(Generic[T]):
@@ -29,8 +29,17 @@ class MemoryStudentStore(MemoryStore[Student]):
         return [s for s in await self.list() if s.route_id == route_id]
 
 
+class MemoryGuardianStore(MemoryStore[Guardian]):
+    async def by_email(self, email: str) -> Guardian | None:
+        return next((g for g in self._items.values() if g.email == email), None)
+
+    async def with_student(self, student_id: str) -> Sequence[Guardian]:
+        return [g for g in await self.list() if student_id in g.student_ids]
+
+
 class MemoryCatalog:
     def __init__(self) -> None:
         self.buses: MemoryStore[Bus] = MemoryStore()
         self.routes: MemoryStore[Route] = MemoryStore()
         self.students = MemoryStudentStore()
+        self.guardians = MemoryGuardianStore()

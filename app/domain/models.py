@@ -18,7 +18,6 @@ class Telemetry(TypedDict):
 class StudentDefinition(TypedDict):
     id: str
     name: str
-    parent_token_hash: str
     pickup_stop: int
     dropoff_stop: int
 

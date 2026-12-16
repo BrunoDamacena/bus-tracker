@@ -1,29 +1,38 @@
 """Shared test data: the demo catalog expressed as trip plans and sampled routes."""
+from app.api.auth import TokenService
 from app.application.trips import TripController
 from app.domain.buses import STEPS_PER_SEGMENT
-from app.domain.catalog import Student
 from app.domain.geo import first_fix_within
 from app.domain.models import Location, StudentDefinition, TripState
-from app.domain.tokens import hash_token
-from app.domain.trips import TripPlan, plan_trip, student_definition
-from app.seed import ROUTE_1, STUDENTS
+from app.domain.trips import TripPlan, plan_trip
+from app.seed import DEMO_PASSWORD, ROUTE_1, STUDENTS
 from app.simulation.route import interpolate_route
 
 PLAN_1 = plan_trip("bus-1", ROUTE_1, [s for s in STUDENTS if s.route_id == ROUTE_1.id])
 STUDENT_DEFINITIONS = PLAN_1.definitions
+TEST_SECRET = "test-secret-test-secret-test-secret!"
+TOKENS = TokenService(TEST_SECRET, 3600)
+
+
+def bearer(guardian_id: str, tokens: TokenService = TOKENS) -> dict[str, str]:
+    """Authorization header for a guardian, signed with the test secret."""
+    return {"Authorization": f"Bearer {tokens.issue(guardian_id)}"}
+
+
+
+def login(client, email: str = "maria@example.com", password: str = DEMO_PASSWORD) -> dict[str, str]:
+    """Sign a seeded guardian in through the API; returns the Authorization header."""
+    response = client.post("/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
 # Every GPS fix of the demo route, as a device would sample it.
 ROUTE = interpolate_route(list(PLAN_1.stops), STEPS_PER_SEGMENT)
 
 # The first fix inside the school's geofence completes the trip; later fixes are ignored.
 ARRIVAL = first_fix_within(ROUTE, PLAN_1.stops[-1])
 assert ARRIVAL is not None
-
-
-def build_student_definition(
-    student_id: str, name: str, parent_token: str, pickup_stop: int
-) -> StudentDefinition:
-    student = Student(student_id, name, ROUTE_1.id, pickup_stop, hash_token(parent_token))
-    return student_definition(student, len(ROUTE_1.stops) - 1)
 
 
 async def start_demo(

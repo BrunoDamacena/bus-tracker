@@ -1,14 +1,15 @@
-"""Admin CRUD for the catalog (buses, routes, students). Trips snapshot it when they start."""
+"""Admin CRUD for the catalog (buses, routes, students, guardians). Trips snapshot it when they start."""
+import asyncio
 from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.schemas import BusBody, RouteBody, StudentBody, StudentView
+from app.api.schemas import BusBody, GuardianBody, GuardianView, RouteBody, StudentBody, StudentView
 from app.application.catalog import CatalogService
 from app.application.trips import TripController
 from app.domain.catalog import Student
 from app.domain.errors import CatalogConflict
-from app.domain.tokens import hash_token
+from app.domain.passwords import hash_password
 
 
 def create_admin_router(
@@ -57,9 +58,7 @@ def create_admin_router(
 
     @router.post("/students", status_code=status.HTTP_201_CREATED)
     async def create_student(body: StudentBody) -> StudentView:
-        student = Student(
-            body.id, body.name, body.route_id, body.pickup_stop, hash_token(body.parent_token)
-        )
+        student = Student(body.id, body.name, body.route_id, body.pickup_stop)
         return StudentView.model_validate(await catalog.create_student(student))
 
     @router.get("/students")
@@ -73,6 +72,36 @@ def create_admin_router(
     @router.delete("/students/{student_id}", status_code=no_content)
     async def delete_student(student_id: str) -> Response:
         await catalog.delete_student(student_id)
+        return Response(status_code=no_content)
+
+    @router.post("/guardians", status_code=status.HTTP_201_CREATED)
+    async def create_guardian(body: GuardianBody) -> GuardianView:
+        # scrypt is deliberately slow: keep it off the event loop that serves telemetry.
+        password_hash = await asyncio.to_thread(hash_password, body.password)
+        return GuardianView.model_validate(
+            await catalog.create_guardian(body.to_entity(password_hash))
+        )
+
+    @router.get("/guardians")
+    async def list_guardians() -> list[GuardianView]:
+        return [GuardianView.model_validate(g) for g in await catalog.list_guardians()]
+
+    @router.get("/guardians/{guardian_id}")
+    async def get_guardian(guardian_id: str) -> GuardianView:
+        return GuardianView.model_validate(await catalog.get_guardian(guardian_id))
+
+    @router.delete("/guardians/{guardian_id}", status_code=no_content)
+    async def delete_guardian(guardian_id: str) -> Response:
+        await catalog.delete_guardian(guardian_id)
+        return Response(status_code=no_content)
+
+    @router.put("/guardians/{guardian_id}/students/{student_id}")
+    async def link_student(guardian_id: str, student_id: str) -> GuardianView:
+        return GuardianView.model_validate(await catalog.link_student(guardian_id, student_id))
+
+    @router.delete("/guardians/{guardian_id}/students/{student_id}", status_code=no_content)
+    async def unlink_student(guardian_id: str, student_id: str) -> Response:
+        await catalog.unlink_student(guardian_id, student_id)
         return Response(status_code=no_content)
 
     return router

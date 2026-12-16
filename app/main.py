@@ -1,10 +1,13 @@
 """Composition root: builds the object graph and wires startup/shutdown."""
 import asyncio
+import logging
+import secrets
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.auth import TokenService
 from app.api.routes import create_router, register_error_handlers
 from app.application.catalog import CatalogService
 from app.application.trips import TripController
@@ -16,9 +19,17 @@ from app.infrastructure.persistence.postgres_catalog import PostgresCatalog
 from app.infrastructure.websockets import WebSocketManager
 from app.seed import seed_demo_data
 
+logger = logging.getLogger(__name__)
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings.from_env()
+    jwt_secret = settings.jwt_secret
+    if jwt_secret is None:
+        jwt_secret = secrets.token_urlsafe(32)
+        logger.warning("JWT_SECRET is not set: using a random per-process secret, so parent "
+                       "tokens stop working when the API restarts")
+    tokens = TokenService(jwt_secret, settings.access_token_ttl_seconds)
     mqtt = MQTTService(host=settings.mqtt_host, port=settings.mqtt_port)
     websockets = WebSocketManager(
         queue_size=settings.websocket_queue_size,
@@ -62,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         await engine.dispose()
 
     app = FastAPI(title="School Bus Live Tracking", lifespan=lifespan)
-    app.include_router(create_router(controller, websockets, catalog, settings.admin_token))
+    app.include_router(create_router(controller, websockets, catalog, settings.admin_token, tokens))
     register_error_handlers(app)
     return app
 

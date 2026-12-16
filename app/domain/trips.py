@@ -26,7 +26,6 @@ def student_definition(student: Student, last_stop: int) -> StudentDefinition:
     return StudentDefinition(
         id=student.id,
         name=student.name,
-        parent_token_hash=student.parent_token_hash,
         pickup_stop=student.pickup_stop,
         dropoff_stop=last_stop,  # the school: the last stop of every route
     )

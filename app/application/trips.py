@@ -14,7 +14,6 @@ from app.domain.errors import BrokerUnavailable, StudentNotFound, TripInProgress
 from app.domain.events import trip_status_event
 from app.domain.models import Location, StudentDefinition, StudentState, Telemetry, TripState
 from app.domain.status import FAILURE_INTERRUPTED, TripStatus
-from app.domain.tokens import token_matches
 from app.domain.trips import TripPlan, apply_location, build_trip
 from app.infrastructure.persistence.memory import InMemoryTripRepository
 
@@ -224,20 +223,9 @@ class TripController:
         async with self._lock:
             yield self.student_snapshot(trip_id, student_id)
 
-    def parent_is_authorized(
-        self, trip_id: str, student_id: str, parent_token: str
-    ) -> bool:
-        definition = next(
-            (
-                student
-                for student in self.trip_definitions.get(trip_id, ())
-                if student["id"] == student_id
-            ),
-            None,
-        )
-        return definition is not None and token_matches(
-            parent_token, definition["parent_token_hash"]
-        )
+    def active_trip_id_on_route(self, route_id: str) -> str | None:
+        """The trip in progress on ``route_id``, if any (a route has at most one)."""
+        return next((a.trip_id for a in self.active.values() if a.route_id == route_id), None)
 
     async def consume_locations(self) -> None:
         while True:

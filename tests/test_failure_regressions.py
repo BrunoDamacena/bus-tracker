@@ -9,7 +9,6 @@ from app.domain.errors import BrokerUnavailable, TripInProgress
 from app.domain.events import StudentEvent, status_event
 from app.domain.models import StudentDefinition
 from app.domain.status import StudentStatus
-from app.domain.tokens import hash_token
 from app.infrastructure.websockets import WebSocketManager
 from tests.support import start_demo
 
@@ -54,7 +53,6 @@ ROSTER = tuple(
     StudentDefinition(
         id=student_id,
         name=student_id,
-        parent_token_hash=hash_token(f"{student_id}-token"),
         pickup_stop=0,
         dropoff_stop=2,
     )

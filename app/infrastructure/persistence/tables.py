@@ -44,7 +44,6 @@ class TripStudentRow(Base):
     )
     student_id: Mapped[str] = mapped_column(Text, primary_key=True)
     name: Mapped[str] = mapped_column(Text, nullable=False)
-    parent_token_hash: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     pickup_stop: Mapped[int] = mapped_column(Integer, nullable=False)
     dropoff_stop: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -90,4 +89,24 @@ class StudentRow(Base):
         Text, ForeignKey("routes.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     pickup_stop: Mapped[int] = mapped_column(Integer, nullable=False)
-    parent_token_hash: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class GuardianRow(Base):
+    __tablename__ = "guardians"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class GuardianStudentRow(Base):
+    __tablename__ = "guardian_students"
+    __table_args__ = (Index("ix_guardian_students_student", "student_id"),)
+
+    guardian_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("guardians.id", ondelete="CASCADE"), primary_key=True
+    )
+    student_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("students.id", ondelete="CASCADE"), primary_key=True
+    )

@@ -1,15 +1,17 @@
-"""Demo catalog: two buses, two Belo Horizonte routes, fourteen students.
+"""Demo catalog: two buses, two Belo Horizonte routes, fourteen students, eight guardians.
 
 ``python -m app.seed`` loads it into PostgreSQL (idempotent, safe to run on every
 deploy). Without a database the API loads it into its in-memory catalog at startup.
-Parent tokens are the deterministic demo credentials ``<first-name>-parent-token``.
+Every guardian signs in with ``<id>@example.com``-style emails (see demo_guardians) and the shared
+demo password below: demo data only, never load it into a real deployment.
 """
 import asyncio
+import functools
 
 from app.application.ports import CatalogRepository
 from app.config import Settings
-from app.domain.catalog import Bus, Route, Stop, Student
-from app.domain.tokens import hash_token
+from app.domain.catalog import Bus, Guardian, Route, Stop, Student
+from app.domain.passwords import hash_password
 from app.infrastructure.persistence.postgres import create_engine
 from app.infrastructure.persistence.postgres_catalog import PostgresCatalog
 
@@ -37,8 +39,7 @@ BUSES = (
 
 
 def _student(number: int, name: str, route: Route, pickup_stop: int) -> Student:
-    token = f"{name.lower()}-parent-token"
-    return Student(f"student-{number}", name, route.id, pickup_stop, hash_token(token))
+    return Student(f"student-{number}", name, route.id, pickup_stop)
 
 
 STUDENTS = (
@@ -59,6 +60,35 @@ STUDENTS = (
 )
 
 
+DEMO_PASSWORD = "demo-password"
+
+
+def _guardian(number: int, name: str, email: str, password_hash: str, *student_numbers: int) -> Guardian:
+    return Guardian(
+        f"guardian-{number}", name, email, password_hash,
+        tuple(f"student-{n}" for n in student_numbers),
+    )
+
+
+@functools.cache
+def demo_guardians() -> tuple[Guardian, ...]:
+    """Built on first use: scrypt is slow on purpose, so importing this module stays cheap.
+
+    One hash is shared by every demo guardian (they all use the same demo password).
+    """
+    h = hash_password(DEMO_PASSWORD)
+    return (
+        _guardian(1, "Maria Silva", "maria@example.com", h, 1, 2),  # siblings Ana and Bruno
+        _guardian(2, "Carlos Lima", "carlos@example.com", h, 3, 4),
+        _guardian(3, "Paula Souza", "paula@example.com", h, 4, 5),  # Diego has two guardians
+        _guardian(4, "Roberto Alves", "roberto@example.com", h, 6, 7),
+        _guardian(5, "Julia Rocha", "julia@example.com", h, 8, 9, 10),
+        _guardian(6, "Fernanda Dias", "fernanda@example.com", h, 11, 12),
+        _guardian(7, "Tiago Nunes", "tiago@example.com", h, 13),
+        _guardian(8, "Luisa Prado", "luisa@example.com", h, 14),
+    )
+
+
 async def seed_demo_data(catalog: CatalogRepository) -> None:
     # Parents before children: routes, then the buses and students that reference them.
     for route in (ROUTE_1, ROUTE_2):
@@ -67,6 +97,8 @@ async def seed_demo_data(catalog: CatalogRepository) -> None:
         await catalog.buses.save(bus)
     for student in STUDENTS:
         await catalog.students.save(student)
+    for guardian in demo_guardians():
+        await catalog.guardians.save(guardian)
 
 
 async def main() -> None:
@@ -78,7 +110,8 @@ async def main() -> None:
         await seed_demo_data(PostgresCatalog(engine))
     finally:
         await engine.dispose()
-    print(f"Seeded {len(BUSES)} buses, 2 routes and {len(STUDENTS)} students.")
+    print(f"Seeded {len(BUSES)} buses, 2 routes, {len(STUDENTS)} students "
+          f"and {len(demo_guardians())} guardians.")
 
 
 if __name__ == "__main__":

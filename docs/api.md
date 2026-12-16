@@ -2,7 +2,7 @@
 
 ## The catalog
 
-Trips run on what the catalog describes: **buses**, **routes** (ordered stops; the last stop is the school and every student's drop-off) and **students** (each assigned to a route and a pickup stop, with a parent token). Load the demo data with `python -m app.seed` (the compose stack does this for you); without a database the API starts with it already loaded.
+Trips run on what the catalog describes: **buses**, **routes** (ordered stops; the last stop is the school and every student's drop-off) and **students** (each assigned to a route and a pickup stop) and **guardians** (parent accounts linked to the students they may follow). Load the demo data with `python -m app.seed` (the compose stack does this for you); without a database the API starts with it already loaded.
 
 The demo has two buses, each with its own route:
 
@@ -11,7 +11,9 @@ The demo has two buses, each with its own route:
 | `bus-1` | `route-1` Centro-Sul | 5 | Ana, Bruno, Carla (stop 0); Diego, Elisa (1); Felipe, Gabriela, Hugo (2); Isabela, Joao (3) |
 | `bus-2` | `route-2` Pampulha | 4 | Lara, Miguel (stop 0); Nina (1); Otavio (2) |
 
-Demo parent tokens are `<first-name>-parent-token` (Ana is `student-1` / `ana-parent-token`, Diego `student-4` / `diego-parent-token`, Lara `student-11` / `lara-parent-token`). A student receives locations from the first fix inside their pickup stop's geofence until the first fix inside the school's geofence (see [boarding rules](#boarding-and-drop-off)).
+The demo also has eight guardians, all with the password `demo-password` (demo data only): `maria@example.com` follows Ana and Bruno (siblings), `carlos@example.com` follows Carla and Diego, `paula@example.com` follows Diego and Elisa (Diego has two guardians), `fernanda@example.com` follows Lara and Miguel, `tiago@example.com` follows Nina, and so on (see `app/seed.py`).
+
+A student receives locations from the first fix inside their pickup stop's geofence until the first fix inside the school's geofence (see [boarding rules](#boarding-and-drop-off)).
 
 ### Managing the catalog
 
@@ -24,17 +26,20 @@ curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/
 curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
   -d '{"id":"bus-3","name":"Bus 3","route_id":"route-3"}' http://localhost:8000/buses
 curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
-  -d '{"id":"student-20","name":"Marina","route_id":"route-3","pickup_stop":0,"parent_token":"marina-token"}' \
+  -d '{"id":"student-20","name":"Marina","route_id":"route-3","pickup_stop":0}' \
   http://localhost:8000/students
+curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
+  -d '{"id":"guardian-20","name":"Marina'"'"'s mom","email":"mom@example.com","password":"a-long-password","student_ids":["student-20"]}' \
+  http://localhost:8000/guardians
 ```
 
-`GET` on the collection or on `/{id}` reads them; `DELETE /{id}` returns `204`. The `parent_token` is write-only: only its SHA-256 digest is stored and it is never returned.
+`GET` on the collection or on `/{id}` reads them; `DELETE /{id}` returns `204`. A guardian's `password` is write-only: only its scrypt hash is stored and neither is ever returned. Emails are stored lowercase and must be unique. `PUT /guardians/{id}/students/{student_id}` links a student and `DELETE` on the same path unlinks one. Deleting a student unlinks it from every guardian.
 
 | Status | When |
 | --- | --- |
 | `404` | Unknown ID |
-| `409` | ID already exists; deleting a route that still has students or is a bus's route; deleting a bus or route that has a trip in progress |
-| `422` | Fewer than two stops, any two stops within 100 m of each other (their 50 m geofences would overlap), coordinates out of range, unknown `route_id`, `pickup_stop` outside `0..stops-2` (the last stop is the school), unsafe ID |
+| `409` | ID or guardian email already exists; deleting a route that still has students or is a bus's route; deleting a bus or route that has a trip in progress |
+| `422` | Fewer than two stops, any two stops within 100 m of each other (their 50 m geofences would overlap), coordinates out of range, unknown `route_id` or student in a guardian's `student_ids`, a password under 8 or over 128 characters, an invalid email, `pickup_stop` outside `0..stops-2` (the last stop is the school), unsafe ID |
 
 Trips **snapshot** the catalog when they start. Editing or deleting students, buses or routes never changes a trip that is running or already finished; the next trip sees the edits.
 
@@ -49,10 +54,10 @@ curl -X POST -H "X-Admin-Token: demo-admin-token" \
 
 The trip runs on bus `bus-1` and that bus's route unless the body says otherwise: `{"bus_id": "bus-2"}`, optionally with a `route_id` to drive a different route. The roster is every student assigned to the route. Buses can drive at the same time, but a bus and a route can each have only one trip in progress (`409` otherwise), so a child can never be on two trips. A simulated bus must be running for the trip to receive GPS (`python -m app.simulation.device`); otherwise the trip fails with `TELEMETRY_TIMEOUT`.
 
-Connect the parent using that ID during the one-second startup window:
+Parents sign in (see [Parent authentication](#parent-authentication)) and then follow their child with the trip ID, which `GET /me/students` returns as `active_trip_id`. Connect during the one-second startup window:
 
 ```text
-ws://localhost:8000/trips/{trip_id}/students/student-1/location?parent_token=ana-parent-token
+ws://localhost:8000/trips/{trip_id}/students/student-1/location?access_token=<jwt>
 ```
 
 Inspect the trip at any time, including after completion:
@@ -130,21 +135,44 @@ A full queue or failed/timed-out send disconnects only that client (close code `
 
 There is no automatic trip *resumption* across restarts: active-trip tracking lives in the API process, so a trip that was `IN_PROGRESS` when the process died can never progress. On startup such trips are marked `FAILED` with `failure_reason` `INTERRUPTED` (and parents who reconnect see the failure event). Completed and failed history is served from the database. The incoming telemetry queue remains in memory without backpressure limits; per-client delivery queues are bounded.
 
+## Parent authentication
+
+Parents are **guardians** with an email and password. They sign in, receive a short-lived JWT and send it as `Authorization: Bearer <token>`.
+
+```bash
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"email":"maria@example.com","password":"demo-password"}' http://localhost:8000/auth/login
+# {"access_token":"<jwt>","token_type":"bearer","expires_in":3600}
+
+curl -H "Authorization: Bearer <jwt>" http://localhost:8000/me/students
+# [{"id":"student-1","name":"Ana","route_id":"route-1","pickup_stop":0,"active_trip_id":null}, ...]
+```
+
+- **Login** compares against an scrypt hash in a worker thread, so the event loop (and telemetry) never waits on it. An unknown email and a wrong password return the same `401` body and take the same time. Emails are case-insensitive.
+- **Tokens** are HS256 JWTs carrying `sub` (the guardian), `iat` and `exp`; all three are required, the algorithm is pinned and `alg: none` is rejected. The signing key is `JWT_SECRET` (at least 32 characters). Without one the API generates a random key per process and logs a warning, so tokens stop working after a restart. `ACCESS_TOKEN_TTL_SECONDS` sets the lifetime (default one hour). There is no refresh token: sign in again.
+- **Authorization is checked against live data on every request**, not read from the token. Deleting a guardian or unlinking a student takes effect on the next request even though the token itself is still valid. Order: verify the token (`401`), load the guardian (`401` if gone), check the student is linked (`403`), then look at the trip (`404` if the student is not on it). An unlinked guardian therefore gets `403` whether or not the trip exists.
+- **WebSockets** accept the token as `?access_token=` (browsers cannot set headers on a WebSocket) or as the `Authorization` header. A missing, invalid or unauthorized token closes the socket with code `1008` before it is accepted, and an open socket is closed with `1008` ("Token expired") when its token expires. A query-string token can appear in access logs, which is why tokens are short-lived.
+- Admin endpoints keep the separate `X-Admin-Token`; a parent token is not an admin credential.
+
+Out of scope: OIDC / external identity providers, refresh tokens, login rate limiting, password reset and email verification.
+
 ## Endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `POST` | `/auth/login` | Exchange email and password for an access token |
+| `GET` | `/me/students` | The signed-in guardian's students and the trip to follow (`Bearer`) |
 | `POST` | `/trips` | Create and start a trip on a bus and route (`X-Admin-Token` required) |
-| `POST`/`GET`/`DELETE` | `/buses`, `/routes`, `/students` (+ `/{id}`) | Manage the catalog (`X-Admin-Token` required) |
+| `POST`/`GET`/`DELETE` | `/buses`, `/routes`, `/students`, `/guardians` (+ `/{id}`) | Manage the catalog (`X-Admin-Token` required) |
+| `PUT`/`DELETE` | `/guardians/{id}/students/{student_id}` | Link or unlink a student (`X-Admin-Token` required) |
 | `GET` | `/trips/{trip_id}` | Read a current or completed trip (`X-Admin-Token` required) |
-| `GET` | `/trips/{trip_id}/students/{student_id}` | Read one student using `X-Parent-Token` |
-| WebSocket | `/trips/{trip_id}/students/{student_id}/location` | Receive that student's authorized location window |
+| `GET` | `/trips/{trip_id}/students/{student_id}` | Read one student (`Bearer`, guardian of that student) |
+| WebSocket | `/trips/{trip_id}/students/{student_id}/location` | Receive that student's authorized location window (`access_token`) |
 
-For example, Ana's parent can read her state with:
+For example, Maria can read Ana's state with:
 
 ```bash
-curl -H "X-Parent-Token: ana-parent-token" \
-  http://localhost:8000/trips/{trip_id}/students/student-1
+curl -H "Authorization: Bearer <jwt>" http://localhost:8000/trips/{trip_id}/students/student-1
 ```
 
-Using Ana's token for another student returns `403 Forbidden`. Trip-wide state and controls use the separate `demo-admin-token`, so parent credentials cannot bypass the student-specific location window. These are deliberately simple demo credentials, not production authentication. Parent tokens are stored only as SHA-256 digests and compared in constant time.
+Reading a student who is not linked to the guardian returns `403 Forbidden`. Trip-wide state and controls use the separate admin token, so a parent token cannot bypass the student-specific location window.

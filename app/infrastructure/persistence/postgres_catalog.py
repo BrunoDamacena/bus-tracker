@@ -6,8 +6,15 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.domain.catalog import Bus, Route, Stop, Student
-from app.infrastructure.persistence.tables import BusRow, RouteRow, RouteStopRow, StudentRow
+from app.domain.catalog import Bus, Guardian, Route, Stop, Student
+from app.infrastructure.persistence.tables import (
+    BusRow,
+    GuardianRow,
+    GuardianStudentRow,
+    RouteRow,
+    RouteStopRow,
+    StudentRow,
+)
 
 Sessions = async_sessionmaker[AsyncSession]
 E = TypeVar("E")
@@ -69,12 +76,12 @@ class PostgresStudentStore(_PostgresStore[Student]):
     row = StudentRow
 
     def _entity(self, row: StudentRow) -> Student:
-        return Student(row.id, row.name, row.route_id, row.pickup_stop, row.parent_token_hash)
+        return Student(row.id, row.name, row.route_id, row.pickup_stop)
 
     def _values(self, entity: Student) -> dict[str, Any]:
         return {
             "id": entity.id, "name": entity.name, "route_id": entity.route_id,
-            "pickup_stop": entity.pickup_stop, "parent_token_hash": entity.parent_token_hash,
+            "pickup_stop": entity.pickup_stop,
         }
 
     async def on_route(self, route_id: str) -> Sequence[Student]:
@@ -127,9 +134,77 @@ class PostgresRouteStore(_PostgresStore[Route]):
         ]))
 
 
+class PostgresGuardianStore(_PostgresStore[Guardian]):
+    """A guardian is its row plus its student links, read and replaced together."""
+
+    row = GuardianRow
+
+    def _values(self, entity: Guardian) -> dict[str, Any]:
+        return {
+            "id": entity.id, "name": entity.name, "email": entity.email,
+            "password_hash": entity.password_hash,
+        }
+
+    @staticmethod
+    async def _guardians(session: AsyncSession, rows: Sequence[GuardianRow]) -> list[Guardian]:
+        if not rows:
+            return []
+        links = (await session.scalars(
+            select(GuardianStudentRow)
+            .where(GuardianStudentRow.guardian_id.in_([r.id for r in rows]))
+            .order_by(GuardianStudentRow.guardian_id, GuardianStudentRow.student_id)
+        )).all()
+        by_guardian: dict[str, list[str]] = {r.id: [] for r in rows}
+        for link in links:
+            by_guardian[link.guardian_id].append(link.student_id)
+        return [
+            Guardian(r.id, r.name, r.email, r.password_hash, tuple(by_guardian[r.id])) for r in rows
+        ]
+
+    @classmethod
+    async def _one(cls, session: AsyncSession, row: GuardianRow | None) -> Guardian | None:
+        return (await cls._guardians(session, [row]))[0] if row else None
+
+    async def list(self) -> Sequence[Guardian]:
+        async with self._sessions() as session:
+            rows = (await session.scalars(select(GuardianRow).order_by(GuardianRow.id))).all()
+            return await self._guardians(session, rows)
+
+    async def get(self, entity_id: str) -> Guardian | None:
+        async with self._sessions() as session:
+            return await self._one(session, await session.get(GuardianRow, entity_id))
+
+    async def by_email(self, email: str) -> Guardian | None:
+        async with self._sessions() as session:
+            row = await session.scalar(select(GuardianRow).where(GuardianRow.email == email))
+            return await self._one(session, row)
+
+    async def with_student(self, student_id: str) -> Sequence[Guardian]:
+        async with self._sessions() as session:
+            rows = (await session.scalars(
+                select(GuardianRow)
+                .join(GuardianStudentRow, GuardianStudentRow.guardian_id == GuardianRow.id)
+                .where(GuardianStudentRow.student_id == student_id)
+                .order_by(GuardianRow.id)
+            )).all()
+            return await self._guardians(session, rows)
+
+    async def _upsert(self, session: AsyncSession, entity: Guardian) -> None:
+        await super()._upsert(session, entity)
+        await session.execute(
+            delete(GuardianStudentRow).where(GuardianStudentRow.guardian_id == entity.id)
+        )
+        if entity.student_ids:
+            await session.execute(insert(GuardianStudentRow).values([
+                {"guardian_id": entity.id, "student_id": student_id}
+                for student_id in entity.student_ids
+            ]))
+
+
 class PostgresCatalog:
     def __init__(self, engine: AsyncEngine) -> None:
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         self.buses = PostgresBusStore(sessions)
         self.routes = PostgresRouteStore(sessions)
         self.students = PostgresStudentStore(sessions)
+        self.guardians = PostgresGuardianStore(sessions)

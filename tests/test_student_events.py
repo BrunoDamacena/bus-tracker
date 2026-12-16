@@ -11,7 +11,18 @@ from app.domain.status import StudentStatus, TripStatus
 from app.domain.trips import build_trip
 from app.infrastructure.persistence.memory_catalog import MemoryCatalog
 from app.infrastructure.websockets import WebSocketManager
-from tests.support import PLAN_1, ROUTE, STUDENT_DEFINITIONS
+from app.seed import seed_demo_data
+from tests.support import PLAN_1, ROUTE, STUDENT_DEFINITIONS, TOKENS, bearer
+
+
+def token(guardian_id: str) -> str:
+    return TOKENS.issue(guardian_id)
+
+
+def seeded_catalog() -> CatalogService:
+    repository = MemoryCatalog()
+    asyncio.run(seed_demo_data(repository))
+    return CatalogService(repository)
 
 
 class StubPublisher:
@@ -35,9 +46,9 @@ def test_connection_receives_current_status_first(student_status):
     controller, manager = make_trip()
     controller.trips["trip-a"]["students"]["student-1"]["status"] = student_status
     app = FastAPI()
-    app.include_router(create_router(controller, manager, CatalogService(MemoryCatalog()), "admin"))
+    app.include_router(create_router(controller, manager, seeded_catalog(), "admin", TOKENS))
     with TestClient(app) as client:
-        path = "/trips/trip-a/students/student-1/location?parent_token=ana-parent-token"
+        path = f"/trips/trip-a/students/student-1/location?access_token={token('guardian-1')}"
         with client.websocket_connect(path) as websocket:
             assert websocket.receive_json() == {
                 "type": "student_status",
@@ -46,7 +57,7 @@ def test_connection_receives_current_status_first(student_status):
             }
         response = client.get(
             "/trips/trip-a/students/student-1",
-            headers={"X-Parent-Token": "ana-parent-token"},
+            headers=bearer("guardian-1"),
         )
         assert response.json()["status"] == student_status.value
     assert manager.connections == {}
@@ -70,9 +81,9 @@ def test_late_connection_to_failed_trip_receives_failure_without_gps():
     controller.trips["trip-a"]["failure_reason"] = "TELEMETRY_TIMEOUT"
     controller.active.clear()
     app = FastAPI()
-    app.include_router(create_router(controller, manager, CatalogService(MemoryCatalog()), "admin"))
+    app.include_router(create_router(controller, manager, seeded_catalog(), "admin", TOKENS))
     with TestClient(app) as client:
-        path = "/trips/trip-a/students/student-1/location?parent_token=ana-parent-token"
+        path = f"/trips/trip-a/students/student-1/location?access_token={token('guardian-1')}"
         with client.websocket_connect(path) as websocket:
             assert websocket.receive_json()["status"] == "WAITING"
             assert websocket.receive_json() == {
