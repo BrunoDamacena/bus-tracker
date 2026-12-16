@@ -70,7 +70,9 @@ curl -X POST -H "Content-Type: application/json" \
 # ws://localhost:8000/trips/{trip_id}/students/student-1/location?access_token=<jwt>
 ```
 
-The full contract (endpoints, WebSocket events, failure semantics, demo roster) is in [docs/api.md](docs/api.md).
+A browser page for parents is served at <http://localhost:8000/map/> (sign in as `maria@example.com` / `demo-password`, then start a trip). The full contract (endpoints, WebSocket events, failure semantics, demo roster) is in [docs/api.md](docs/api.md).
+
+**Deploying a public demo** (HTTPS and `wss://` through Caddy, authenticated broker with a topic ACL, a driver that keeps trips running) is covered in [deploy/README.md](deploy/README.md).
 
 ## Architecture
 
@@ -132,6 +134,7 @@ Copy `.env.example` to `.env`. Shell variables take precedence. Restart the API 
 | `DATABASE_URL` | unset | PostgreSQL URL (`postgresql://…`). Unset keeps trips in memory only |
 | `MQTT_HOST` / `MQTT_PORT` | `localhost` / `1883` | Broker (`mosquitto` inside compose) |
 | `ADMIN_TOKEN` | `demo-admin-token` | Admin endpoints and the verifier |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | unset | Broker credentials (both or neither; unset means an anonymous local broker) |
 | `JWT_SECRET` | random per process | Signs parent access tokens (32+ characters) |
 | `ACCESS_TOKEN_TTL_SECONDS` | `3600` | Parent access token lifetime |
 | `SIMULATION_INTERVAL_SECONDS` | `1` | Interval between GPS updates (read by the simulator process) |

@@ -7,7 +7,7 @@ from tests.support import login
 
 
 class StubMQTT:
-    def __init__(self, host="localhost", port=1883) -> None:
+    def __init__(self, host="localhost", port=1883, username=None, password=None) -> None:
         self.host = host
         self.port = port
         self.is_connected = False
@@ -120,3 +120,30 @@ def test_bus_ids_that_could_alter_the_topic_are_rejected(monkeypatch, bus_id) ->
     with TestClient(application.create_app(Settings())) as client:
         response = client.post("/trips", headers=ADMIN_HEADERS, json={"bus_id": bus_id})
         assert response.status_code == 422
+
+
+def test_health_reports_the_broker_and_the_home_page_serves_the_map(monkeypatch) -> None:
+    monkeypatch.setattr(application, "MQTTService", StubMQTT)
+    with TestClient(application.create_app(Settings())) as client:
+        assert client.get("/health").json() == {"status": "ok", "mqtt": True}
+
+        home = client.get("/", follow_redirects=False)
+        assert home.status_code == 307 and home.headers["location"] == "/map/"
+        page = client.get("/map/")
+        assert page.status_code == 200 and "School bus live tracking" in page.text
+        assert client.get("/map/app.js").status_code == 200
+        assert client.get("/map/vendor/leaflet.js").status_code == 200
+        # The static mount must not shadow the API.
+        assert client.get("/buses", headers=ADMIN_HEADERS).status_code == 200
+
+
+def test_health_is_503_while_the_broker_is_down(monkeypatch) -> None:
+    class DownMQTT(StubMQTT):
+        def start(self, loop, location_queue) -> None:
+            pass  # never connects
+
+    monkeypatch.setattr(application, "MQTTService", DownMQTT)
+    with TestClient(application.create_app(Settings())) as client:
+        response = client.get("/health")
+        assert response.status_code == 503
+        assert response.json() == {"status": "unavailable", "mqtt": False}

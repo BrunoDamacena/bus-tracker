@@ -1,0 +1,10 @@
+# The API assigns trips and reads telemetry for every bus.
+user api
+topic write bus/+/trip
+topic read bus/+/location
+
+# The simulator drives all buses over one connection. Real devices would each get their own
+# user and a pattern such as "topic write bus/%u/location".
+user simulator
+topic read bus/+/trip
+topic write bus/+/location

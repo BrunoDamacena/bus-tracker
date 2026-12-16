@@ -22,7 +22,10 @@ logger = logging.getLogger(__name__)
 
 
 class MQTTService:
-    def __init__(self, host: str = "localhost", port: int = 1883) -> None:
+    def __init__(
+        self, host: str = "localhost", port: int = 1883,
+        username: str | None = None, password: str | None = None,
+    ) -> None:
         self.host = host
         self.port = port
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -32,6 +35,8 @@ class MQTTService:
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
         self.client.on_message = self._on_message
+        if username is not None:
+            self.client.username_pw_set(username, password)
 
     @property
     def is_connected(self) -> bool:

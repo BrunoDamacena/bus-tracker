@@ -1,0 +1,2 @@
+# Keep LF everywhere (shell scripts run in Linux containers; avoids CRLF warnings on Windows).
+* text=auto eol=lf
