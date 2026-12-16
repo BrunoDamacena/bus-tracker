@@ -77,7 +77,7 @@ async def test_service_rules_hold_against_postgres(catalog) -> None:
 
     plan = await service.plan_trip("b", None)
 
-    assert plan.route_id == "r" and plan.route_length == 301
+    assert plan.route_id == "r" and len(plan.stops) == 2
     assert [d["id"] for d in plan.definitions] == ["s"]
     await service.delete_student("s")
     assert await catalog.students.get("s") is None

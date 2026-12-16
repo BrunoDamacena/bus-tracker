@@ -26,7 +26,8 @@ flowchart LR
 - **Async + threads, correctly bridged.** Paho's network thread hands telemetry to the asyncio loop via `call_soon_threadsafe`; nothing touches loop-owned state from the wrong thread.
 - **Slow-client isolation.** Every WebSocket has its own bounded FIFO queue and sender task. A full queue or a stalled send disconnects only that client (close code `1013`); telemetry processing and other parents never wait on it.
 - **Explicit failure modes.** Publish errors, processing errors and telemetry silence fail the trip with a machine-readable `failure_reason`, and parents are told. A tracking failure never claims a child was dropped off.
-- **Ordering and idempotence.** Telemetry carries a per-trip `sequence`; duplicates, stale and out-of-range messages are dropped, gaps are logged but never invented.
+- **Ordering and idempotence.** Telemetry carries a per-trip `sequence`; duplicates and stale messages are dropped, gaps are logged but never invented.
+- **Geofenced boarding.** Boarding and drop-off are a pure function of the bus's position against 50 m fences around the route's stops, with a forward-only cursor so GPS jitter can't repeat a transition.
 - **Many buses at once.** One active trip per bus, keyed by `bus_id`; topics are per bus (`bus/{id}/location`), and a bus can only report on its own trip. The bus simulator is a separate process that talks to the API only through the broker, exactly as a real device would.
 - **A real domain model.** Buses, routes with ordered stops and students live in PostgreSQL behind admin CRUD; trips snapshot the catalog when they start, so edits never rewrite history or a running trip.
 - **Authorization by scope.** Admin and parent credentials are separate; a parent only ever sees their own student, and only during that student's on-board window.
@@ -118,7 +119,7 @@ Dependencies point inward: `domain` imports nothing from the project; `applicati
 
 **One trip per bus and per route.** A bus cannot drive two trips, and a route cannot have two in progress, so a child is never on two trips at once.
 
-**Known limits.** The catalog has no update endpoints (delete and recreate); boarding is still derived from the telemetry sequence rather than geofencing; parent tokens are demo-grade (one per student), not a production auth system; the incoming telemetry queue is unbounded.
+**Known limits.** The catalog has no update endpoints (delete and recreate); boarding uses geofences only (no explicit driver events); parent tokens are demo-grade (one per student), not a production auth system; the incoming telemetry queue is unbounded.
 
 ## Configuration
 

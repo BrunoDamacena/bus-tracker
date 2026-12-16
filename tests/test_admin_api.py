@@ -36,6 +36,14 @@ def test_catalog_endpoints_require_the_admin_token(client, method, path) -> None
     assert wrong.status_code == 403
 
 
+def test_routes_with_overlapping_geofences_are_unprocessable(client) -> None:
+    crowded = {"id": "crowded", "name": "Crowded", "stops": [
+        {"name": "A", "lat": 0.0, "lon": 0.0}, {"name": "School", "lat": 0.0, "lon": 0.0005},
+    ]}
+    assert client.post("/routes", headers=ADMIN_HEADERS, json=crowded).status_code == 422
+    assert client.get("/routes/crowded", headers=ADMIN_HEADERS).status_code == 404
+
+
 def test_create_get_and_delete_round_trip(client) -> None:
     assert client.post("/routes", headers=ADMIN_HEADERS, json=ROUTE).status_code == 201
     assert client.get("/routes/mini", headers=ADMIN_HEADERS).json() == ROUTE

@@ -8,6 +8,10 @@ class Stop:
     lat: float
     lon: float
 
+    @property
+    def location(self) -> dict[str, float]:
+        return {"lat": self.lat, "lon": self.lon}
+
 
 @dataclass(frozen=True)
 class Route:

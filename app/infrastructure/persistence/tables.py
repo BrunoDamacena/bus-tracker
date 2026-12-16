@@ -46,8 +46,8 @@ class TripStudentRow(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     parent_token_hash: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
-    pickup_route_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    dropoff_route_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    pickup_stop: Mapped[int] = mapped_column(Integer, nullable=False)
+    dropoff_stop: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 # Catalog. Trips deliberately hold no foreign keys into these tables: a trip is a
