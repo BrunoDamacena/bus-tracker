@@ -161,6 +161,10 @@ class PostgresGuardianStore(_PostgresStore[Guardian]):
             Guardian(r.id, r.name, r.email, r.password_hash, tuple(by_guardian[r.id])) for r in rows
         ]
 
+    @classmethod
+    async def _one(cls, session: AsyncSession, row: GuardianRow | None) -> Guardian | None:
+        return (await cls._guardians(session, [row]))[0] if row else None
+
     async def list(self) -> Sequence[Guardian]:
         async with self._sessions() as session:
             rows = (await session.scalars(select(GuardianRow).order_by(GuardianRow.id))).all()
@@ -168,15 +172,12 @@ class PostgresGuardianStore(_PostgresStore[Guardian]):
 
     async def get(self, entity_id: str) -> Guardian | None:
         async with self._sessions() as session:
-            row = await session.get(GuardianRow, entity_id)
-            found = await self._guardians(session, [row] if row else [])
-        return found[0] if found else None
+            return await self._one(session, await session.get(GuardianRow, entity_id))
 
     async def by_email(self, email: str) -> Guardian | None:
         async with self._sessions() as session:
             row = await session.scalar(select(GuardianRow).where(GuardianRow.email == email))
-            found = await self._guardians(session, [row] if row else [])
-        return found[0] if found else None
+            return await self._one(session, row)
 
     async def with_student(self, student_id: str) -> Sequence[Guardian]:
         async with self._sessions() as session:

@@ -5,7 +5,7 @@ from app.domain.buses import STEPS_PER_SEGMENT
 from app.domain.geo import first_fix_within
 from app.domain.models import Location, StudentDefinition, TripState
 from app.domain.trips import TripPlan, plan_trip
-from app.seed import ROUTE_1, STUDENTS
+from app.seed import DEMO_PASSWORD, ROUTE_1, STUDENTS
 from app.simulation.route import interpolate_route
 
 PLAN_1 = plan_trip("bus-1", ROUTE_1, [s for s in STUDENTS if s.route_id == ROUTE_1.id])
@@ -18,8 +18,6 @@ def bearer(guardian_id: str, tokens: TokenService = TOKENS) -> dict[str, str]:
     """Authorization header for a guardian, signed with the test secret."""
     return {"Authorization": f"Bearer {tokens.issue(guardian_id)}"}
 
-
-DEMO_PASSWORD = "demo-password"
 
 
 def login(client, email: str = "maria@example.com", password: str = DEMO_PASSWORD) -> dict[str, str]:

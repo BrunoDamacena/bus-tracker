@@ -14,11 +14,10 @@ import websockets
 from app.config import Settings
 from app.domain.buses import STEPS_PER_SEGMENT
 from app.domain.geo import first_fix_within
+from app.seed import DEMO_PASSWORD
 from app.simulation.route import interpolate_route
 
 DEMO_SEGMENTS = 4  # route-1 has five stops; used only for the printed duration estimate
-
-DEMO_PASSWORD = "demo-password"  # every seeded guardian (see app/seed.py)
 
 # bus -> (route, [(student, guardian email)]): the first student boards at the first stop.
 FLEET = {

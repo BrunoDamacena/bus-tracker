@@ -13,6 +13,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security.utils import get_authorization_scheme_param
 
 from app.api.admin import create_admin_router
 from app.api.auth import InvalidToken, TokenService, admin_dependency, unauthorized
@@ -31,7 +32,7 @@ from app.domain.errors import (
 )
 from app.domain.events import status_event, trip_status_event
 from app.domain.models import StudentState, TripState
-from app.domain.passwords import DUMMY_HASH, verify_password
+from app.domain.passwords import verify_login
 from app.domain.status import TripStatus
 from app.infrastructure.websockets import WebSocketManager
 
@@ -111,10 +112,10 @@ def create_router(
     @router.post("/auth/login")
     async def login(body: LoginRequest) -> TokenResponse:
         guardian = await catalog.find_guardian_by_email(body.email)
-        # Always verify against a hash, in a thread: a wrong password and an unknown email look
-        # the same (message and timing), and scrypt never blocks the event loop.
+        # In a thread, so scrypt never blocks the event loop; an unknown email costs the same as
+        # a wrong password and returns the same message.
         valid = await asyncio.to_thread(
-            verify_password, body.password, guardian.password_hash if guardian else DUMMY_HASH
+            verify_login, body.password, guardian.password_hash if guardian else None
         )
         if guardian is None or not valid:
             raise unauthorized("Invalid email or password")
@@ -153,11 +154,8 @@ def create_router(
         student_id: str,
     ) -> None:
         # Browsers cannot set headers on a WebSocket, so the token may also be a query parameter.
-        header = websocket.headers.get("authorization", "")
-        token = (
-            header[7:] if header[:7].lower() == "bearer "
-            else websocket.query_params.get("access_token")
-        )
+        scheme, header_token = get_authorization_scheme_param(websocket.headers.get("authorization"))
+        token = header_token if scheme.lower() == "bearer" else websocket.query_params.get("access_token")
         try:
             guardian, seconds_left = await guardian_for(token)
             require_link(guardian, student_id)

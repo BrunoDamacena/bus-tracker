@@ -2,10 +2,11 @@
 
 ``python -m app.seed`` loads it into PostgreSQL (idempotent, safe to run on every
 deploy). Without a database the API loads it into its in-memory catalog at startup.
-Every guardian signs in with ``<id>@example.com``-style emails (see GUARDIANS) and the shared
+Every guardian signs in with ``<id>@example.com``-style emails (see demo_guardians) and the shared
 demo password below: demo data only, never load it into a real deployment.
 """
 import asyncio
+import functools
 
 from app.application.ports import CatalogRepository
 from app.config import Settings
@@ -62,24 +63,30 @@ STUDENTS = (
 DEMO_PASSWORD = "demo-password"
 
 
-def _guardian(number: int, name: str, email: str, *student_numbers: int) -> Guardian:
-    # Hashed at import (scrypt is slow on purpose); every guardian gets a fresh salt.
+def _guardian(number: int, name: str, email: str, password_hash: str, *student_numbers: int) -> Guardian:
     return Guardian(
-        f"guardian-{number}", name, email, hash_password(DEMO_PASSWORD),
+        f"guardian-{number}", name, email, password_hash,
         tuple(f"student-{n}" for n in student_numbers),
     )
 
 
-GUARDIANS = (
-    _guardian(1, "Maria Silva", "maria@example.com", 1, 2),  # siblings Ana and Bruno
-    _guardian(2, "Carlos Lima", "carlos@example.com", 3, 4),
-    _guardian(3, "Paula Souza", "paula@example.com", 4, 5),  # Diego has two guardians
-    _guardian(4, "Roberto Alves", "roberto@example.com", 6, 7),
-    _guardian(5, "Julia Rocha", "julia@example.com", 8, 9, 10),
-    _guardian(6, "Fernanda Dias", "fernanda@example.com", 11, 12),
-    _guardian(7, "Tiago Nunes", "tiago@example.com", 13),
-    _guardian(8, "Luisa Prado", "luisa@example.com", 14),
-)
+@functools.cache
+def demo_guardians() -> tuple[Guardian, ...]:
+    """Built on first use: scrypt is slow on purpose, so importing this module stays cheap.
+
+    One hash is shared by every demo guardian (they all use the same demo password).
+    """
+    h = hash_password(DEMO_PASSWORD)
+    return (
+        _guardian(1, "Maria Silva", "maria@example.com", h, 1, 2),  # siblings Ana and Bruno
+        _guardian(2, "Carlos Lima", "carlos@example.com", h, 3, 4),
+        _guardian(3, "Paula Souza", "paula@example.com", h, 4, 5),  # Diego has two guardians
+        _guardian(4, "Roberto Alves", "roberto@example.com", h, 6, 7),
+        _guardian(5, "Julia Rocha", "julia@example.com", h, 8, 9, 10),
+        _guardian(6, "Fernanda Dias", "fernanda@example.com", h, 11, 12),
+        _guardian(7, "Tiago Nunes", "tiago@example.com", h, 13),
+        _guardian(8, "Luisa Prado", "luisa@example.com", h, 14),
+    )
 
 
 async def seed_demo_data(catalog: CatalogRepository) -> None:
@@ -90,7 +97,7 @@ async def seed_demo_data(catalog: CatalogRepository) -> None:
         await catalog.buses.save(bus)
     for student in STUDENTS:
         await catalog.students.save(student)
-    for guardian in GUARDIANS:
+    for guardian in demo_guardians():
         await catalog.guardians.save(guardian)
 
 
@@ -103,7 +110,8 @@ async def main() -> None:
         await seed_demo_data(PostgresCatalog(engine))
     finally:
         await engine.dispose()
-    print(f"Seeded {len(BUSES)} buses, 2 routes, {len(STUDENTS)} students and {len(GUARDIANS)} guardians.")
+    print(f"Seeded {len(BUSES)} buses, 2 routes, {len(STUDENTS)} students "
+          f"and {len(demo_guardians())} guardians.")
 
 
 if __name__ == "__main__":

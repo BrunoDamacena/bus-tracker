@@ -1,4 +1,5 @@
 """Catalog rules: referential integrity and trip planning, independent of storage."""
+import asyncio
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -117,7 +118,7 @@ class CatalogService:
 
     async def students_of(self, guardian: Guardian) -> list[Student]:
         """The guardian's students, in their own order (links removed meanwhile are skipped)."""
-        found = [await self.repo.students.get(s) for s in guardian.student_ids]
+        found = await asyncio.gather(*(self.repo.students.get(s) for s in guardian.student_ids))
         return [s for s in found if s is not None]
 
     async def list_routes(self) -> Sequence[Route]:

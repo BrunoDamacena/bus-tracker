@@ -4,6 +4,7 @@ Hashes are self-describing, ``scrypt$n$r$p$salt$digest`` (base64), so the cost c
 later while old hashes keep verifying. Verification is constant-time.
 """
 import base64
+import functools
 import hashlib
 import hmac
 import secrets
@@ -41,5 +42,17 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-# Verified against when an email is unknown, so a miss costs the same as a wrong password.
-DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+@functools.cache
+def _dummy_hash() -> str:
+    return hash_password(secrets.token_urlsafe(16))
+
+
+def verify_login(password: str, stored: str | None) -> bool:
+    """Verify a login attempt; an unknown account (``stored`` is None) still pays the full cost.
+
+    A miss therefore takes as long as a wrong password, so timing does not reveal which emails exist.
+    """
+    if stored is None:
+        verify_password(password, _dummy_hash())
+        return False
+    return verify_password(password, stored)
