@@ -29,10 +29,10 @@ def definition(student_id: str, pickup: int, dropoff: int) -> StudentDefinition:
 def test_waiting_student_sees_nothing_before_the_pickup_fence() -> None:
     trip = build_trip("t", (definition("a", 1, 2),), "bus-1", "route-1")
 
-    result = apply_location(trip, STOPS, 0, AT_0)
+    emitted, next_stop = apply_location(trip, STOPS, 0, AT_0)
 
-    assert result.emitted == []
-    assert result.next_stop == 1 and not result.completed
+    assert emitted == []
+    assert next_stop == 1
     assert trip["students"]["a"]["status"] is StudentStatus.WAITING
     assert trip["current_location"] == AT_0
 
@@ -40,7 +40,9 @@ def test_waiting_student_sees_nothing_before_the_pickup_fence() -> None:
 def test_boarding_is_emitted_before_the_first_location() -> None:
     trip = build_trip("t", (definition("a", 1, 2),), "bus-1", "route-1")
 
-    assert apply_location(trip, STOPS, 0, AT_1).emitted == [
+    emitted, _ = apply_location(trip, STOPS, 0, AT_1)
+
+    assert emitted == [
         ("a", status_event("a", StudentStatus.ON_BUS)),
         ("a", location_event("a", AT_1)),
     ]
@@ -48,13 +50,12 @@ def test_boarding_is_emitted_before_the_first_location() -> None:
 
 def test_fix_outside_every_fence_only_delivers_a_location_to_boarded_students() -> None:
     trip = build_trip("t", (definition("a", 0, 2), definition("b", 1, 2)), "bus-1", "route-1")
-    result = apply_location(trip, STOPS, 0, AT_0)
-    assert [sid for sid, _ in result.emitted if sid == "b"] == []
+    _, next_stop = apply_location(trip, STOPS, 0, AT_0)
 
-    result = apply_location(trip, STOPS, result.next_stop, BETWEEN)
+    emitted, next_stop = apply_location(trip, STOPS, next_stop, BETWEEN)
 
-    assert result.emitted == [("a", location_event("a", BETWEEN))]
-    assert result.next_stop == 1
+    assert emitted == [("a", location_event("a", BETWEEN))]
+    assert next_stop == 1
     assert trip["students"]["b"]["status"] is StudentStatus.WAITING
 
 
@@ -62,21 +63,21 @@ def test_arriving_at_the_school_sends_the_final_location_then_drops_off() -> Non
     trip = build_trip("t", (definition("a", 0, 2),), "bus-1", "route-1")
     apply_location(trip, STOPS, 0, AT_0)
 
-    result = apply_location(trip, STOPS, 1, AT_2)
+    emitted, next_stop = apply_location(trip, STOPS, 1, AT_2)
 
-    assert result.emitted == [
+    assert emitted == [
         ("a", location_event("a", AT_2)),
         ("a", status_event("a", StudentStatus.DROPPED_OFF)),
     ]
-    assert result.completed
+    assert next_stop == len(STOPS)  # past the last stop: the trip is complete
 
 
 def test_missing_a_fence_crosses_every_skipped_stop_once() -> None:
     trip = build_trip("t", (definition("a", 1, 2),), "bus-1", "route-1")
 
-    result = apply_location(trip, STOPS, 0, AT_2)  # never saw stops 0 or 1
+    emitted, _ = apply_location(trip, STOPS, 0, AT_2)  # never saw stops 0 or 1
 
-    assert [event["type"] for _, event in result.emitted] == [
+    assert [event["type"] for _, event in emitted] == [
         "student_status", "location", "student_status"
     ]  # boarded, saw the fix, dropped off
     assert trip["students"]["a"]["status"] is StudentStatus.DROPPED_OFF
@@ -84,15 +85,15 @@ def test_missing_a_fence_crosses_every_skipped_stop_once() -> None:
 
 def test_the_cursor_only_moves_forward_so_jitter_cannot_repeat_a_transition() -> None:
     trip = build_trip("t", (definition("a", 1, 2),), "bus-1", "route-1")
-    first = apply_location(trip, STOPS, 0, AT_1)
-    assert first.next_stop == 2
+    _, next_stop = apply_location(trip, STOPS, 0, AT_1)
+    assert next_stop == 2
 
-    again = apply_location(trip, STOPS, first.next_stop, AT_1)  # back inside the same fence
-    behind = apply_location(trip, STOPS, first.next_stop, AT_0)  # an earlier fence
+    again, after_again = apply_location(trip, STOPS, next_stop, AT_1)  # back inside the same fence
+    behind, after_behind = apply_location(trip, STOPS, next_stop, AT_0)  # an earlier fence
 
-    assert [event["type"] for _, event in again.emitted] == ["location"]
-    assert [event["type"] for _, event in behind.emitted] == ["location"]
-    assert again.next_stop == behind.next_stop == 2
+    assert [event["type"] for _, event in again] == ["location"]
+    assert [event["type"] for _, event in behind] == ["location"]
+    assert after_again == after_behind == 2
 
 
 def test_token_hashes_are_not_plaintext_and_verify() -> None:

@@ -6,7 +6,7 @@ from app.application.trips import TripController
 from app.domain.buses import STEPS_PER_SEGMENT
 from app.domain.errors import TripInProgress, TripNotFound
 from app.domain.events import StudentEvent
-from app.domain.geo import first_fix_within, within_fence
+from app.domain.geo import first_fence_reached, first_fix_within
 from app.domain.models import Location, StudentDefinition
 from app.domain.status import StudentStatus, TripStatus
 from app.domain.tokens import hash_token
@@ -166,18 +166,12 @@ def test_unknown_trip_returns_not_found() -> None:
         controller.snapshot("missing")
 
 
-def stop_reached(index: int) -> int | None:
-    """The demo stop whose geofence contains fix ``index`` of the sampled route."""
-    return next(
-        (j for j, stop in enumerate(PLAN_1.stops) if within_fence(ROUTE[index], stop)), None
-    )
-
-
 def first_board(sequences: list[int], pickup_stop: int) -> int:
-    """Position in ``sequences`` of the first fix that reaches the student's pickup stop or later."""
+    """Position in ``sequences`` of the first fix inside the fence of stop ``pickup_stop`` or later."""
     return next(
         i for i, index in enumerate(sequences)
-        if (reached := stop_reached(index)) is not None and reached >= pickup_stop
+        if (reached := first_fence_reached(ROUTE[index], PLAN_1.stops)) is not None
+        and reached >= pickup_stop
     )
 
 

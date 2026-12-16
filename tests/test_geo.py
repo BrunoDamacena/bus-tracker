@@ -1,6 +1,13 @@
 import pytest
 
-from app.domain.geo import GEOFENCE_RADIUS_M, distance_m, fences_overlap, first_fix_within, within_fence
+from app.domain.geo import (
+    GEOFENCE_RADIUS_M,
+    distance_m,
+    fences_overlap,
+    first_fence_reached,
+    first_fix_within,
+    within_fence,
+)
 
 ORIGIN = {"lat": 0.0, "lon": 0.0}
 
@@ -20,11 +27,17 @@ def test_fence_boundary_uses_the_radius() -> None:
     assert not within_fence(east(GEOFENCE_RADIUS_M + 1), ORIGIN)
 
 
-def test_first_fix_within_respects_the_start_index() -> None:
+def test_first_fix_within_finds_the_first_fix_inside() -> None:
     fixes = [east(500), ORIGIN, east(900), ORIGIN]
     assert first_fix_within(fixes, ORIGIN) == 1
-    assert first_fix_within(fixes, ORIGIN, start=2) == 3
     assert first_fix_within(fixes[:1], ORIGIN) is None
+
+
+def test_first_fence_reached_starts_at_the_cursor() -> None:
+    stops = [ORIGIN, east(1_000), ORIGIN]
+    assert first_fence_reached(ORIGIN, stops) == 0
+    assert first_fence_reached(ORIGIN, stops, start=1) == 2
+    assert first_fence_reached(east(500), stops) is None
 
 
 def test_overlap_is_checked_between_every_pair_of_stops() -> None:

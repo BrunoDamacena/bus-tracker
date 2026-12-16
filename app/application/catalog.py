@@ -15,7 +15,7 @@ class CatalogService:
     async def create_route(self, route: Route) -> Route:
         if len(route.stops) < 2:
             raise CatalogInvalid("A route needs at least two stops (the last one is the school)")
-        if fences_overlap([{"lat": s.lat, "lon": s.lon} for s in route.stops]):
+        if fences_overlap([s.location for s in route.stops]):
             raise CatalogInvalid(
                 f"Stops must be more than {2 * GEOFENCE_RADIUS_M:.0f} m apart so geofences never overlap"
             )

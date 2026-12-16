@@ -16,6 +16,8 @@ from app.domain.buses import STEPS_PER_SEGMENT
 from app.domain.geo import first_fix_within
 from app.simulation.route import interpolate_route
 
+DEMO_SEGMENTS = 4  # route-1 has five stops; used only for the printed duration estimate
+
 # (bus, route, [(student, parent token)]): the first student boards at the first stop.
 FLEET = {
     "bus-1": ("route-1", [("student-1", "ana-parent-token"), ("student-4", "diego-parent-token")]),
@@ -94,7 +96,7 @@ async def receive_trip(client: httpx.AsyncClient, bus_id: str) -> str:
 
 async def main() -> None:
     settings = Settings.from_env()
-    print(f"each trip takes about {4 * STEPS_PER_SEGMENT * settings.simulation_interval_seconds:.0f}s at "
+    print(f"each trip takes about {DEMO_SEGMENTS * STEPS_PER_SEGMENT * settings.simulation_interval_seconds:.0f}s at "
           f"SIMULATION_INTERVAL_SECONDS={settings.simulation_interval_seconds}; "
           "the simulator must use the same value", flush=True)
     async with httpx.AsyncClient(

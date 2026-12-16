@@ -270,13 +270,14 @@ class TripController:
             trip = self.trips[trip_id]
             active.last_progress = asyncio.get_running_loop().time()
 
-            emitted, active.next_stop, completed = apply_location(
+            emitted, active.next_stop = apply_location(
                 trip, active.stops, active.next_stop, location
             )
             for student_id, event in emitted:
                 await self.websockets.broadcast((trip_id, student_id), event)
 
             active.expected_index = sequence + 1
+            completed = active.next_stop == len(active.stops)  # the bus reached the school
             if completed:
                 trip["status"] = TripStatus.COMPLETED
                 del self.active[active.bus_id]

@@ -1,11 +1,10 @@
 """Pure trip rules: no I/O, no asyncio, no locks. Unit-testable in isolation."""
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
 
 from app.domain.catalog import Route, Student
 from app.domain.events import StudentEvent, location_event, status_event
-from app.domain.geo import within_fence
+from app.domain.geo import first_fence_reached
 from app.domain.models import Location, StudentDefinition, TripState
 from app.domain.status import StudentStatus, TripStatus
 
@@ -42,7 +41,7 @@ def plan_trip(bus_id: str, route: Route, students: Sequence[Student]) -> TripPla
     return TripPlan(
         bus_id=bus_id,
         route_id=route.id,
-        stops=tuple({"lat": stop.lat, "lon": stop.lon} for stop in route.stops),
+        stops=tuple(stop.location for stop in route.stops),
         definitions=definitions,
     )
 
@@ -70,15 +69,9 @@ def build_trip(
     }
 
 
-class LocationResult(NamedTuple):
-    emitted: list[tuple[str, StudentEvent]]  # ordered (student_id, event) pairs
-    next_stop: int  # the cursor: the first stop not yet reached
-    completed: bool  # the bus reached the last stop
-
-
 def apply_location(
     trip: TripState, stops: Sequence[Location], next_stop: int, location: Location
-) -> LocationResult:
+) -> tuple[list[tuple[str, StudentEvent]], int]:
     """Record an accepted GPS fix and decide who boards, who sees it and who is dropped off.
 
     Stops are visited in order. A fix inside the geofence of stop ``j`` (at or after the
@@ -89,9 +82,7 @@ def apply_location(
     contain a fix because routes whose fences overlap are rejected when created.
     """
     trip["current_location"] = location
-    reached = next(
-        (j for j in range(next_stop, len(stops)) if within_fence(location, stops[j])), None
-    )
+    reached = first_fence_reached(location, stops, next_stop)
     emitted: list[tuple[str, StudentEvent]] = []
     for student in trip["students"].values():
         student_id = student["id"]
@@ -104,6 +95,4 @@ def apply_location(
             if reached is not None and student["dropoff_stop"] <= reached:
                 student["status"] = StudentStatus.DROPPED_OFF
                 emitted.append((student_id, status_event(student_id, StudentStatus.DROPPED_OFF)))
-    if reached is None:
-        return LocationResult(emitted, next_stop, completed=False)
-    return LocationResult(emitted, reached + 1, completed=reached == len(stops) - 1)
+    return emitted, next_stop if reached is None else reached + 1
