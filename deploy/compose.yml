@@ -7,6 +7,7 @@
 name: bus-tracker-demo
 
 x-app: &app
+  image: bus-tracker-app   # one image shared by api, migrate, simulator and driver
   build:
     context: ..
   restart: unless-stopped
@@ -43,9 +44,9 @@ services:
       TELEMETRY_TIMEOUT_SECONDS: 15
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 20
+      retries: 10
       start_period: 10s
     depends_on:
       migrate:

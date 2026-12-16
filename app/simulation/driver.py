@@ -81,7 +81,7 @@ class Driver:
         while True:
             try:
                 self.tick(time.monotonic())
-            except (urllib.error.URLError, OSError):
+            except OSError:  # URLError is one
                 logger.warning("API unreachable; retrying")
             time.sleep(poll_seconds)
 

@@ -19,9 +19,10 @@ class RedactAccessToken(logging.Filter):
         return True
 
 
+_FILTER = RedactAccessToken()
+
+
 def install() -> None:
-    """Attach the filter to Uvicorn's loggers once (safe to call again)."""
+    """Attach the filter to Uvicorn's loggers (adding the same instance twice is a no-op)."""
     for name in ("uvicorn.error", "uvicorn.access"):
-        logger = logging.getLogger(name)
-        if not any(isinstance(f, RedactAccessToken) for f in logger.filters):
-            logger.addFilter(RedactAccessToken())
+        logging.getLogger(name).addFilter(_FILTER)
