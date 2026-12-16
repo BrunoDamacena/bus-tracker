@@ -27,7 +27,8 @@ services:
   migrate:
     profiles: ["app"]
     build: .
-    command: ["alembic", "upgrade", "head"]
+    # Migrate, then load the demo catalog (an idempotent upsert, safe on every start).
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
     environment:
       DATABASE_URL: postgresql://bus:bus@postgres:5432/bus
     depends_on:

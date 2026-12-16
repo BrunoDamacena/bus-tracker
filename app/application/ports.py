@@ -1,8 +1,12 @@
 """Interfaces the application layer depends on; infrastructure implements them."""
-from typing import Protocol
+from collections.abc import Sequence
+from typing import Protocol, TypeVar
 
+from app.domain.catalog import Bus, Route, Student
 from app.domain.events import StudentEvent
-from app.domain.models import StudentDefinition, TripState
+from app.domain.models import Location, StudentDefinition, TripState
+
+T = TypeVar("T")
 
 
 class BusDispatcher(Protocol):
@@ -11,7 +15,7 @@ class BusDispatcher(Protocol):
     @property
     def is_connected(self) -> bool: ...
 
-    def dispatch_trip(self, bus_id: str, trip_id: str) -> None: ...
+    def dispatch_trip(self, bus_id: str, trip_id: str, stops: tuple[Location, ...]) -> None: ...
 
 
 class StudentEventBroadcaster(Protocol):
@@ -34,3 +38,31 @@ class TripRepository(Protocol):
     async def fail_interrupted(self) -> int:
         """Mark trips left IN_PROGRESS by a previous process as FAILED/INTERRUPTED."""
         ...
+
+
+class Store(Protocol[T]):
+    """Keyed storage for one catalog entity. ``save`` is an upsert."""
+
+    async def list(self) -> Sequence[T]: ...
+
+    async def get(self, entity_id: str) -> T | None: ...
+
+    async def save(self, entity: T) -> None: ...
+
+    async def delete(self, entity_id: str) -> bool: ...
+
+
+class StudentStore(Store[Student], Protocol):
+    async def on_route(self, route_id: str) -> Sequence[Student]: ...
+
+
+class CatalogRepository(Protocol):
+    # Read-only members, so concrete stores (subtypes) satisfy the protocol.
+    @property
+    def buses(self) -> Store[Bus]: ...
+
+    @property
+    def routes(self) -> Store[Route]: ...
+
+    @property
+    def students(self) -> StudentStore: ...

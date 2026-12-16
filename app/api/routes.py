@@ -1,5 +1,4 @@
 import asyncio
-import secrets
 
 from fastapi import (
     APIRouter,
@@ -14,30 +13,24 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
+from app.api.admin import create_admin_router
+from app.api.auth import admin_dependency
 from app.api.schemas import StartTripRequest
+from app.application.catalog import CatalogService
 from app.application.trips import TripController
-from app.domain.errors import BrokerUnavailable, StudentNotFound, TripInProgress, TripNotFound
+from app.domain.errors import (
+    BrokerUnavailable,
+    CatalogConflict,
+    CatalogInvalid,
+    CatalogNotFound,
+    StudentNotFound,
+    TripInProgress,
+    TripNotFound,
+)
 from app.domain.events import status_event, trip_status_event
-from app.domain.models import StudentDefinition, StudentState, TripState
+from app.domain.models import StudentState, TripState
 from app.domain.status import TripStatus
 from app.infrastructure.websockets import WebSocketManager
-from app.simulation.roster import STUDENT_DEFINITIONS, build_student_definition
-
-
-def definitions_from_request(request: StartTripRequest) -> tuple[StudentDefinition, ...]:
-    if request.students is None:
-        return STUDENT_DEFINITIONS
-    ids = [student.id for student in request.students]
-    if len(ids) != len(set(ids)):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Student IDs must be unique"
-        )
-    return tuple(
-        build_student_definition(
-            student.id, student.name, student.parent_token, student.pickup_waypoint_index
-        )
-        for student in request.students
-    )
 
 
 def register_error_handlers(app: FastAPI) -> None:
@@ -46,6 +39,9 @@ def register_error_handlers(app: FastAPI) -> None:
         BrokerUnavailable: 503,
         TripNotFound: 404,
         StudentNotFound: 404,
+        CatalogNotFound: 404,
+        CatalogConflict: 409,
+        CatalogInvalid: 422,
     }
 
     async def handle_trip_error(request: Request, error: Exception) -> JSONResponse:
@@ -58,20 +54,21 @@ def register_error_handlers(app: FastAPI) -> None:
 
 
 def create_router(
-    controller: TripController, websockets: WebSocketManager, admin_token: str
+    controller: TripController,
+    websockets: WebSocketManager,
+    catalog: CatalogService,
+    admin_token: str,
 ) -> APIRouter:
     router = APIRouter()
-
-    def require_admin(x_admin_token: str = Header(alias="X-Admin-Token")) -> None:
-        if not secrets.compare_digest(admin_token, x_admin_token):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required"
-            )
+    require_admin = admin_dependency(admin_token)
+    router.include_router(create_admin_router(catalog, controller, require_admin))
 
     @router.post("/trips", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
     async def start_trip(request: StartTripRequest | None = None) -> TripState:
         request = request or StartTripRequest()
-        return await controller.start(definitions_from_request(request), request.bus_id)
+        # Read the catalog before the controller's lock: a slow query must not stall other buses.
+        plan = await catalog.plan_trip(request.bus_id, request.route_id)
+        return await controller.start(plan)
 
     @router.get("/trips/{trip_id}", dependencies=[Depends(require_admin)])
     async def get_trip(trip_id: str) -> TripState:

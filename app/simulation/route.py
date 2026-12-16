@@ -1,15 +1,5 @@
-"""Demo route through Belo Horizonte and its interpolation."""
+"""Linear interpolation between route stops: the sampling a simulated device performs."""
 from app.domain.models import Location
-
-STEPS_PER_SEGMENT = 300
-
-MOCK_ROUTE: list[Location] = [
-    {"lat": -19.9568, "lon": -43.9155},  # Praca do Papa
-    {"lat": -19.9387, "lon": -43.9342},  # Savassi
-    {"lat": -19.9321, "lon": -43.9378},  # Praca da Liberdade
-    {"lat": -19.9290, "lon": -43.9450},  # Lourdes
-    {"lat": -19.9245, "lon": -43.9352},  # Mock school
-]
 
 
 def interpolate_route(

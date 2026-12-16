@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import math
 import threading
 from typing import Any
 
@@ -10,8 +9,14 @@ from paho.mqtt.enums import CallbackAPIVersion
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
-from app.domain.buses import LOCATION_SUBSCRIPTION, bus_id_from_location_topic, trip_topic
-from app.domain.models import Telemetry
+from app.domain.buses import (
+    LOCATION_SUBSCRIPTION,
+    bus_id_from_location_topic,
+    is_valid_coordinate,
+    trip_assignment_payload,
+    trip_topic,
+)
+from app.domain.models import Location, Telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +52,9 @@ class MQTTService:
         self.client.loop_stop()
         self.connected.clear()
 
-    def dispatch_trip(self, bus_id: str, trip_id: str) -> None:
+    def dispatch_trip(self, bus_id: str, trip_id: str, stops: tuple[Location, ...]) -> None:
         # QoS 1: the assignment must reach the broker even across a brief reconnect.
-        result = self.client.publish(trip_topic(bus_id), json.dumps({"trip_id": trip_id}), qos=1)
+        result = self.client.publish(trip_topic(bus_id), trip_assignment_payload(trip_id, stops), qos=1)
         if result.rc != mqtt.MQTT_ERR_SUCCESS:
             raise RuntimeError(f"MQTT publish failed with code {result.rc}")
 
@@ -93,8 +98,7 @@ class MQTTService:
             lat, lon = float(raw["lat"]), float(raw["lon"])
             if not isinstance(trip_id, str) or not trip_id.strip():
                 raise ValueError("Missing trip identity")
-            if not (math.isfinite(lat) and math.isfinite(lon)
-                    and -90 <= lat <= 90 and -180 <= lon <= 180):
+            if not is_valid_coordinate(lat, lon):
                 raise ValueError("Invalid coordinates")
             location: Telemetry = {
                 "bus_id": bus_id, "trip_id": trip_id, "sequence": sequence, "lat": lat, "lon": lon,

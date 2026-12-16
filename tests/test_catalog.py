@@ -1,0 +1,91 @@
+import pytest
+
+from app.application.catalog import CatalogService
+from app.domain.catalog import Bus, Route, Stop, Student
+from app.domain.errors import CatalogConflict, CatalogInvalid, CatalogNotFound
+from app.infrastructure.persistence.memory_catalog import MemoryCatalog
+
+STOPS = (Stop("A", -19.9, -43.9), Stop("B", -19.8, -43.8), Stop("School", -19.7, -43.7))
+
+
+@pytest.fixture
+def catalog() -> CatalogService:
+    return CatalogService(MemoryCatalog())
+
+
+async def with_route(catalog: CatalogService) -> Route:
+    return await catalog.create_route(Route("r1", "R1", STOPS))
+
+
+@pytest.mark.asyncio
+async def test_a_route_needs_two_stops_and_a_unique_id(catalog) -> None:
+    with pytest.raises(CatalogInvalid):
+        await catalog.create_route(Route("r1", "R1", STOPS[:1]))
+    await with_route(catalog)
+    with pytest.raises(CatalogConflict):
+        await with_route(catalog)
+
+
+@pytest.mark.asyncio
+async def test_students_need_a_real_route_and_a_pickup_before_the_school(catalog) -> None:
+    await with_route(catalog)
+    with pytest.raises(CatalogInvalid):
+        await catalog.create_student(Student("s1", "S", "missing", 0, "h"))
+    with pytest.raises(CatalogInvalid):
+        await catalog.create_student(Student("s1", "S", "r1", 2, "h"))  # 2 is the school
+    with pytest.raises(CatalogInvalid):
+        await catalog.create_student(Student("s1", "S", "r1", -1, "h"))
+    await catalog.create_student(Student("s1", "S", "r1", 1, "h"))
+    with pytest.raises(CatalogConflict):
+        await catalog.create_student(Student("s1", "S", "r1", 0, "h"))
+
+
+@pytest.mark.asyncio
+async def test_a_route_in_use_cannot_be_deleted(catalog) -> None:
+    await with_route(catalog)
+    await catalog.create_bus(Bus("b1", "B1", "r1"))
+    with pytest.raises(CatalogConflict):
+        await catalog.delete_route("r1")  # assigned to a bus
+    await catalog.delete_bus("b1")
+    await catalog.create_student(Student("s1", "S", "r1", 0, "h"))
+    with pytest.raises(CatalogConflict):
+        await catalog.delete_route("r1")  # has students
+    await catalog.delete_student("s1")
+    await catalog.delete_route("r1")
+    with pytest.raises(CatalogNotFound):
+        await catalog.get_route("r1")
+
+
+@pytest.mark.asyncio
+async def test_a_bus_must_reference_an_existing_route(catalog) -> None:
+    with pytest.raises(CatalogInvalid):
+        await catalog.create_bus(Bus("b1", "B1", "missing"))
+    await catalog.create_bus(Bus("b1", "B1", None))
+
+
+@pytest.mark.asyncio
+async def test_plan_uses_the_buses_route_unless_one_is_given(catalog) -> None:
+    await with_route(catalog)
+    await catalog.create_route(Route("r2", "R2", STOPS[1:]))
+    await catalog.create_bus(Bus("b1", "B1", "r1"))
+    await catalog.create_student(Student("s1", "S", "r1", 0, "h"))
+    await catalog.create_student(Student("s2", "T", "r2", 0, "h"))
+
+    assert (await catalog.plan_trip("b1", None)).route_id == "r1"
+    other = await catalog.plan_trip("b1", "r2")
+    assert other.route_id == "r2" and [d["id"] for d in other.definitions] == ["s2"]
+
+
+@pytest.mark.asyncio
+async def test_plan_rejects_unknown_or_unusable_inputs(catalog) -> None:
+    await with_route(catalog)
+    await catalog.create_bus(Bus("b1", "B1", "r1"))
+    await catalog.create_bus(Bus("b2", "B2", None))
+    with pytest.raises(CatalogNotFound):
+        await catalog.plan_trip("nope", None)
+    with pytest.raises(CatalogNotFound):
+        await catalog.plan_trip("b1", "nope")
+    with pytest.raises(CatalogInvalid):
+        await catalog.plan_trip("b2", None)  # no default route
+    with pytest.raises(CatalogInvalid):
+        await catalog.plan_trip("b1", None)  # route without students

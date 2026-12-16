@@ -2,8 +2,11 @@ import json
 
 import pytest
 
-from app.simulation.route import MOCK_ROUTE, interpolate_route
+from app.seed import ROUTE_1
+from app.simulation.route import interpolate_route
 from app.simulation.simulator import simulate_trip
+
+MOCK_ROUTE = [{"lat": stop.lat, "lon": stop.lon} for stop in ROUTE_1.stops]
 
 
 def test_interpolate_route_has_expected_size_and_endpoints() -> None:

@@ -3,13 +3,13 @@ import asyncio
 import pytest
 
 from app.application.trips import TripController
+from app.domain.buses import STEPS_PER_SEGMENT
 from app.domain.errors import TripInProgress, TripNotFound
 from app.domain.events import StudentEvent
 from app.domain.models import Location, StudentDefinition
 from app.domain.status import StudentStatus, TripStatus
 from app.domain.tokens import hash_token
-from app.simulation.roster import STUDENT_DEFINITIONS
-from app.simulation.route import STEPS_PER_SEGMENT
+from tests.support import ROUTE, STUDENT_DEFINITIONS, start_demo
 
 
 class FakeMQTT:
@@ -18,7 +18,7 @@ class FakeMQTT:
         self.connected.set()
         self.dispatched: list[tuple[str, str]] = []
 
-    def dispatch_trip(self, bus_id: str, trip_id: str) -> None:
+    def dispatch_trip(self, bus_id: str, trip_id: str, stops) -> None:
         self.dispatched.append((bus_id, trip_id))
 
     @property
@@ -44,7 +44,7 @@ def make_controller() -> TripController:
 @pytest.mark.asyncio
 async def test_start_creates_a_trip_with_ten_waiting_students() -> None:
     controller = make_controller()
-    state = await controller.start()
+    state = await start_demo(controller)
 
     assert state["id"]
     assert state["status"] is TripStatus.IN_PROGRESS
@@ -61,26 +61,26 @@ async def test_start_creates_a_trip_with_ten_waiting_students() -> None:
 @pytest.mark.asyncio
 async def test_prevent_overlapping_trips() -> None:
     controller = make_controller()
-    await controller.start()
+    await start_demo(controller)
 
     with pytest.raises(TripInProgress):
-        await controller.start()
+        await start_demo(controller)
     await controller.stop()
 
 
 @pytest.mark.asyncio
 async def test_completed_trip_remains_queryable_and_next_trip_gets_new_id() -> None:
     controller = make_controller()
-    first = await controller.start()
+    first = await start_demo(controller)
 
-    for sequence, location in enumerate(controller.route):
+    for sequence, location in enumerate(ROUTE):
         await controller._process_location({"bus_id": "bus-1", "trip_id": first["id"], "sequence": sequence, **location})
 
     completed = controller.snapshot(first["id"])
     assert completed["status"] == "COMPLETED"
-    assert completed["current_location"] == controller.route[-1]
+    assert completed["current_location"] == ROUTE[-1]
 
-    second = await controller.start()
+    second = await start_demo(controller)
     assert second["id"] != first["id"]
     assert controller.snapshot(first["id"])["status"] == "COMPLETED"
     await controller.stop()
@@ -89,9 +89,9 @@ async def test_completed_trip_remains_queryable_and_next_trip_gets_new_id() -> N
 @pytest.mark.asyncio
 async def test_pickups_control_trip_scoped_parent_location_windows() -> None:
     controller = make_controller()
-    state = await controller.start()
+    state = await start_demo(controller)
 
-    for sequence, location in enumerate(controller.route):
+    for sequence, location in enumerate(ROUTE):
         await controller._process_location({"bus_id": "bus-1", "trip_id": state["id"], "sequence": sequence, **location})
 
     trip_id = state["id"]
@@ -101,7 +101,7 @@ async def test_pickups_control_trip_scoped_parent_location_windows() -> None:
     diego_key = (trip_id, "student-4")
     assert len(recorder.locations[ana_key]) == 1201  # type: ignore[attr-defined]
     assert len(recorder.locations[diego_key]) == 901  # type: ignore[attr-defined]
-    assert recorder.locations[diego_key][0] == controller.route[STEPS_PER_SEGMENT]  # type: ignore[attr-defined]
+    assert recorder.locations[diego_key][0] == ROUTE[STEPS_PER_SEGMENT]  # type: ignore[attr-defined]
     assert recorder.locations[ana_key] == recorder.locations[bruno_key]  # type: ignore[attr-defined]
     for key in (ana_key, bruno_key, diego_key):
         events = recorder.events[key]
@@ -114,7 +114,7 @@ async def test_pickups_control_trip_scoped_parent_location_windows() -> None:
         }
         assert all(event["type"] == "location" for event in events[1:-1])
     count = len(recorder.events[ana_key])
-    await controller._process_location({"bus_id": "bus-1", "trip_id": state["id"], "sequence": len(controller.route) - 1, **controller.route[-1]})
+    await controller._process_location({"bus_id": "bus-1", "trip_id": state["id"], "sequence": len(ROUTE) - 1, **ROUTE[-1]})
     assert len(recorder.events[ana_key]) == count
 
 
@@ -129,7 +129,7 @@ async def test_start_accepts_a_custom_student_roster() -> None:
         dropoff_route_index=4 * STEPS_PER_SEGMENT,
     )
 
-    state = await controller.start((custom_student,))
+    state = await start_demo(controller, (custom_student,))
 
     assert list(state["students"]) == ["custom-student"]
     assert controller.parent_is_authorized(
@@ -141,9 +141,9 @@ async def test_start_accepts_a_custom_student_roster() -> None:
 @pytest.mark.asyncio
 async def test_parent_authorization_is_trip_specific() -> None:
     controller = make_controller()
-    first = await controller.start()
+    first = await start_demo(controller)
     controller.active.clear()
-    second = await controller.start(STUDENT_DEFINITIONS)
+    second = await start_demo(controller, STUDENT_DEFINITIONS)
 
     assert controller.parent_is_authorized(
         first["id"], "student-1", "ana-parent-token"
@@ -167,25 +167,25 @@ def test_unknown_trip_returns_not_found() -> None:
 @pytest.mark.parametrize("sequences", [[0, 299, 301, 1200], [601, 1200], [1200]])
 async def test_gaps_cross_shared_pickups_without_replaying_gps(sequences, caplog) -> None:
     controller = make_controller()
-    first = await controller.start()
+    first = await start_demo(controller)
     try:
         for sequence in sequences:
             await controller._process_location({
-                "bus_id": "bus-1", "trip_id": first["id"], "sequence": sequence, **controller.route[sequence],
+                "bus_id": "bus-1", "trip_id": first["id"], "sequence": sequence, **ROUTE[sequence],
             })
         completed = controller.snapshot(first["id"])
         assert completed["status"] == TripStatus.COMPLETED
-        assert completed["current_location"] == controller.route[-1]
+        assert completed["current_location"] == ROUTE[-1]
         assert "skipped telemetry sequences" in caplog.text
         for student in completed["students"].values():
             events = controller.websockets.events[(first["id"], student["id"])]
             assert events[0]["status"] == StudentStatus.ON_BUS
             assert events[-1]["status"] == StudentStatus.DROPPED_OFF
             assert [event["location"] for event in events[1:-1]] == [
-                controller.route[index] for index in sequences
+                ROUTE[index] for index in sequences
                 if index >= student["pickup_route_index"]
             ]
-        second = await controller.start()
+        second = await start_demo(controller)
         assert second["id"] != first["id"]
     finally:
         await controller.stop()
@@ -194,7 +194,7 @@ async def test_gaps_cross_shared_pickups_without_replaying_gps(sequences, caplog
 @pytest.mark.asyncio
 async def test_sequence_not_coordinate_equality_drives_progress() -> None:
     controller = make_controller()
-    trip = await controller.start()
+    trip = await start_demo(controller)
     try:
         # Two distinct samples may have identical GPS, and precision may differ
         # from the interpolated mock. Neither should block progress.
@@ -208,9 +208,9 @@ async def test_sequence_not_coordinate_equality_drives_progress() -> None:
         before = controller.snapshot(trip["id"])
         event_count = len(controller.websockets.events[key])
         progress = controller.active_trip(trip["id"]).last_progress  # type: ignore[union-attr]
-        for sequence in (301, 300, 0, -1, len(controller.route), True, 302.0):
+        for sequence in (301, 300, 0, -1, len(ROUTE), True, 302.0):
             await controller._process_location({
-                "bus_id": "bus-1", "trip_id": trip["id"], "sequence": sequence, **controller.route[-1],
+                "bus_id": "bus-1", "trip_id": trip["id"], "sequence": sequence, **ROUTE[-1],
             })
         assert controller.snapshot(trip["id"]) == before
         assert controller.active_trip(trip["id"]).last_progress == progress  # type: ignore[union-attr]

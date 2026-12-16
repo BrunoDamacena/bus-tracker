@@ -11,7 +11,7 @@ from app.application.trips import TripController
 from app.domain.status import StudentStatus, TripStatus
 from app.domain.trips import build_trip
 from app.infrastructure.persistence.postgres import PostgresTripRepository, create_engine
-from app.simulation.roster import STUDENT_DEFINITIONS
+from tests.support import STUDENT_DEFINITIONS, start_demo
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -33,7 +33,7 @@ async def repository():
 
 @pytest.mark.asyncio
 async def test_round_trip_preserves_state_and_hashes_tokens(repository) -> None:
-    trip = build_trip("trip-1", STUDENT_DEFINITIONS, "bus-7")
+    trip = build_trip("trip-1", STUDENT_DEFINITIONS, "bus-7", "route-7")
     trip["current_location"] = {"lat": -19.9, "lon": -43.9}
     trip["students"]["student-1"]["status"] = StudentStatus.ON_BUS
 
@@ -43,7 +43,7 @@ async def test_round_trip_preserves_state_and_hashes_tokens(repository) -> None:
     assert stored is not None
     loaded, definitions = stored
     assert loaded == trip
-    assert loaded["bus_id"] == "bus-7"
+    assert loaded["bus_id"] == "bus-7" and loaded["route_id"] == "route-7"
     assert {d["id"] for d in definitions} == {d["id"] for d in STUDENT_DEFINITIONS}
     async with repository.engine.connect() as connection:
         tokens = (await connection.execute(text("SELECT parent_token_hash FROM trip_students"))).scalars()
@@ -52,7 +52,7 @@ async def test_round_trip_preserves_state_and_hashes_tokens(repository) -> None:
 
 @pytest.mark.asyncio
 async def test_save_is_an_upsert(repository) -> None:
-    trip = build_trip("trip-1", STUDENT_DEFINITIONS)
+    trip = build_trip("trip-1", STUDENT_DEFINITIONS, "bus-1", "route-1")
     await repository.save(trip, STUDENT_DEFINITIONS)
     trip["status"] = TripStatus.FAILED
     trip["failure_reason"] = "TELEMETRY_TIMEOUT"
@@ -71,8 +71,8 @@ async def test_missing_trip_is_none(repository) -> None:
 
 @pytest.mark.asyncio
 async def test_restart_reconciliation_fails_only_in_progress_trips(repository) -> None:
-    running = build_trip("running", STUDENT_DEFINITIONS)
-    done = build_trip("done", STUDENT_DEFINITIONS)
+    running = build_trip("running", STUDENT_DEFINITIONS, "bus-1", "route-1")
+    done = build_trip("done", STUDENT_DEFINITIONS, "bus-1", "route-1")
     done["status"] = TripStatus.COMPLETED
     await repository.save(running, STUDENT_DEFINITIONS)
     await repository.save(done, STUDENT_DEFINITIONS)
@@ -88,7 +88,7 @@ async def test_restart_reconciliation_fails_only_in_progress_trips(repository) -
 class _Mqtt:
     is_connected = True
 
-    def dispatch_trip(self, bus_id: str, trip_id: str) -> None:
+    def dispatch_trip(self, bus_id: str, trip_id: str, stops) -> None:
         pass
 
 
@@ -101,7 +101,7 @@ class _Sockets:
 async def test_history_survives_a_new_controller(repository) -> None:
     """A fresh process (new controller) serves a trip persisted by the old one."""
     first = TripController(_Mqtt(), _Sockets(), repository=repository)
-    trip = await first.start()
+    trip = await start_demo(first)
     await first.stop()
 
     second = TripController(_Mqtt(), _Sockets(), repository=repository)

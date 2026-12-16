@@ -10,16 +10,13 @@ from app.application.ports import (
     StudentEventBroadcaster,
     TripRepository,
 )
-from app.domain.buses import DEFAULT_BUS_ID
 from app.domain.errors import BrokerUnavailable, StudentNotFound, TripInProgress, TripNotFound
 from app.domain.events import trip_status_event
 from app.domain.models import StudentDefinition, StudentState, Telemetry, TripState
 from app.domain.status import FAILURE_INTERRUPTED, TripStatus
 from app.domain.tokens import token_matches
-from app.domain.trips import apply_location, build_trip
+from app.domain.trips import TripPlan, apply_location, build_trip
 from app.infrastructure.persistence.memory import InMemoryTripRepository
-from app.simulation.roster import STUDENT_DEFINITIONS
-from app.simulation.route import MOCK_ROUTE, STEPS_PER_SEGMENT, interpolate_route
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +27,8 @@ class ActiveTrip:
 
     trip_id: str
     bus_id: str
+    route_id: str
+    route_length: int
     last_progress: float
     expected_index: int = 0
     timeout_task: asyncio.Task[None] | None = None
@@ -50,7 +49,6 @@ class TripController:
         self.dispatcher = bus_dispatcher
         self.websockets = websocket_manager
         self.telemetry_timeout_seconds = telemetry_timeout_seconds
-        self.route = interpolate_route(MOCK_ROUTE, STEPS_PER_SEGMENT)
         self.trips: dict[str, TripState] = {}
         self.trip_definitions: dict[str, tuple[StudentDefinition, ...]] = {}
         # One active trip per bus, keyed by bus id; buses run concurrently.
@@ -69,14 +67,13 @@ class TripController:
         active = self.active.get(trip["bus_id"]) if trip else None
         return active if active is not None and active.trip_id == trip_id else None
 
-    async def start(
-        self,
-        definitions: tuple[StudentDefinition, ...] = STUDENT_DEFINITIONS,
-        bus_id: str = DEFAULT_BUS_ID,
-    ) -> TripState:
+    async def start(self, plan: TripPlan) -> TripState:
+        """Start a trip from a plan snapshotted from the catalog (resolved before taking the lock)."""
         async with self._lock:
-            if bus_id in self.active:
-                raise TripInProgress(f"Bus {bus_id} already has a trip in progress")
+            if self.is_bus_active(plan.bus_id):
+                raise TripInProgress(f"Bus {plan.bus_id} already has a trip in progress")
+            if self.is_route_active(plan.route_id):
+                raise TripInProgress(f"Route {plan.route_id} already has a trip in progress")
             if not self.dispatcher.is_connected:
                 raise BrokerUnavailable("MQTT broker is not connected")
 
@@ -84,18 +81,27 @@ class TripController:
             # Telemetry is processed under this same lock, so even an instant reply
             # from the bus cannot overtake the registration below.
             try:
-                self.dispatcher.dispatch_trip(bus_id, trip_id)
+                self.dispatcher.dispatch_trip(plan.bus_id, trip_id, plan.stops)
             except Exception as error:
-                logger.exception("Could not dispatch trip %s to %s", trip_id, bus_id)
+                logger.exception("Could not dispatch trip %s to %s", trip_id, plan.bus_id)
                 raise BrokerUnavailable("Could not dispatch the trip to the bus") from error
 
-            self.trips[trip_id] = build_trip(trip_id, definitions, bus_id)
-            self.trip_definitions[trip_id] = definitions
-            active = ActiveTrip(trip_id, bus_id, asyncio.get_running_loop().time())
-            self.active[bus_id] = active
+            self.trips[trip_id] = build_trip(trip_id, plan.definitions, plan.bus_id, plan.route_id)
+            self.trip_definitions[trip_id] = plan.definitions
+            active = ActiveTrip(
+                trip_id, plan.bus_id, plan.route_id, plan.route_length,
+                asyncio.get_running_loop().time(),
+            )
+            self.active[plan.bus_id] = active
             active.timeout_task = self._track_task(asyncio.create_task(self._watch_telemetry(active)))
             await self._persist(trip_id)
             return self.snapshot(trip_id)
+
+    def is_bus_active(self, bus_id: str) -> bool:
+        return bus_id in self.active
+
+    def is_route_active(self, route_id: str) -> bool:
+        return any(a.route_id == route_id for a in self.active.values())
 
     async def recover(self) -> None:
         """Fail trips a previous process left IN_PROGRESS: nothing is tracking them any more."""
@@ -192,6 +198,7 @@ class TripController:
         return {
             "id": trip["id"],
             "bus_id": trip["bus_id"],
+            "route_id": trip["route_id"],
             "status": trip["status"],
             "failure_reason": trip["failure_reason"],
             "current_location": location.copy() if location else None,
@@ -252,7 +259,7 @@ class TripController:
             location = {"lat": telemetry["lat"], "lon": telemetry["lon"]}
             route_index = telemetry["sequence"]
             if (type(route_index) is not int
-                    or not active.expected_index <= route_index < len(self.route)):
+                    or not active.expected_index <= route_index < active.route_length):
                 return
 
             trip_id = active.trip_id
@@ -267,7 +274,7 @@ class TripController:
                 await self.websockets.broadcast((trip_id, student_id), event)
 
             active.expected_index = route_index + 1
-            completed = active.expected_index == len(self.route)
+            completed = active.expected_index == active.route_length
             if completed:
                 trip["status"] = TripStatus.COMPLETED
                 del self.active[active.bus_id]

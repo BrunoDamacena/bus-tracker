@@ -34,6 +34,7 @@ class StudentState(TypedDict):
 class TripState(TypedDict):
     id: str
     bus_id: str
+    route_id: str
     status: TripStatus
     failure_reason: str | None
     current_location: Location | None
