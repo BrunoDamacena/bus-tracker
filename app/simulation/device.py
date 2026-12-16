@@ -7,7 +7,6 @@ A real device would behave the same way: wait for a trip assignment on
 """
 import argparse
 import asyncio
-import json
 import logging
 import re
 from typing import Any
@@ -18,19 +17,18 @@ from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
 from app.config import Settings
-from app.domain.buses import BUS_ID_PATTERN, DEFAULT_BUS_ID, bus_id_from_trip_topic, trip_topic
-from app.simulation.route import MOCK_ROUTE, STEPS_PER_SEGMENT, interpolate_route
+from app.domain.buses import (
+    BUS_ID_PATTERN,
+    DEFAULT_BUS_ID,
+    TripAssignment,
+    bus_id_from_trip_topic,
+    parse_trip_assignment,
+    trip_topic,
+)
+from app.simulation.route import interpolate_route
 from app.simulation.simulator import simulate_trip
 
 logger = logging.getLogger(__name__)
-
-
-def parse_trip_assignment(payload: bytes | bytearray) -> str | None:
-    try:
-        trip_id = json.loads(payload.decode("utf-8"))["trip_id"]
-    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
-        return None
-    return trip_id if isinstance(trip_id, str) and trip_id.strip() else None
 
 
 class BusFleet:
@@ -40,8 +38,7 @@ class BusFleet:
         self.bus_ids = bus_ids
         self.host, self.port = host, port
         self.interval_seconds = interval_seconds
-        self.route = interpolate_route(MOCK_ROUTE, STEPS_PER_SEGMENT)
-        self._assignments: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
+        self._assignments: asyncio.Queue[tuple[str, TripAssignment]] = asyncio.Queue()
         self._running: dict[str, asyncio.Task[None]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
@@ -61,19 +58,22 @@ class BusFleet:
         logger.info("Connected; waiting for trips for %s", ", ".join(self.bus_ids))
 
     def _on_message(self, client: mqtt.Client, userdata: Any, message: mqtt.MQTTMessage) -> None:
-        trip_id = parse_trip_assignment(message.payload)
+        assignment = parse_trip_assignment(message.payload)
         bus_id = bus_id_from_trip_topic(message.topic)
-        if trip_id is None or bus_id is None or self._loop is None:
+        if assignment is None or bus_id is None or self._loop is None:
             logger.warning("Ignoring invalid trip assignment on %s", message.topic)
             return
         # Paho calls back on its own thread; hand over to the event loop.
-        self._loop.call_soon_threadsafe(self._assignments.put_nowait, (bus_id, trip_id))
+        self._loop.call_soon_threadsafe(self._assignments.put_nowait, (bus_id, assignment))
 
-    async def _drive(self, bus_id: str, trip_id: str) -> None:
+    async def _drive(self, bus_id: str, assignment: TripAssignment) -> None:
+        trip_id = assignment.trip_id
         logger.info("%s starting trip %s", bus_id, trip_id)
         try:
+            # The route arrives with the assignment, so any route can be driven.
+            route = interpolate_route(list(assignment.stops), assignment.steps_per_segment)
             await simulate_trip(
-                self.client.publish, self.route, self.interval_seconds, trip_id=trip_id, bus_id=bus_id
+                self.client.publish, route, self.interval_seconds, trip_id=trip_id, bus_id=bus_id
             )
             logger.info("%s finished trip %s", bus_id, trip_id)
         except Exception:
@@ -85,12 +85,12 @@ class BusFleet:
         self.client.loop_start()
         try:
             while True:
-                bus_id, trip_id = await self._assignments.get()
+                bus_id, assignment = await self._assignments.get()
                 previous = self._running.get(bus_id)
                 if previous is not None and not previous.done():
                     logger.warning("%s reassigned; abandoning the previous trip", bus_id)
                     previous.cancel()
-                self._running[bus_id] = asyncio.create_task(self._drive(bus_id, trip_id))
+                self._running[bus_id] = asyncio.create_task(self._drive(bus_id, assignment))
         finally:
             for task in self._running.values():
                 task.cancel()

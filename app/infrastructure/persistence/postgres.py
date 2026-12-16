@@ -32,6 +32,7 @@ class PostgresTripRepository:
         trip_values = {
             "id": trip["id"],
             "bus_id": trip["bus_id"],
+            "route_id": trip["route_id"],
             "status": trip["status"].value,
             "failure_reason": trip["failure_reason"],
             "current_lat": location["lat"] if location else None,
@@ -89,6 +90,7 @@ class PostgresTripRepository:
         trip: TripState = {
             "id": row.id,
             "bus_id": row.bus_id,
+            "route_id": row.route_id,
             "status": TripStatus(row.status),
             "failure_reason": row.failure_reason,
             "current_location": (

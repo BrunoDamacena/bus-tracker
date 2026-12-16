@@ -18,6 +18,7 @@ class TripRow(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     bus_id: Mapped[str] = mapped_column(Text, nullable=False)
+    route_id: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     failure_reason: Mapped[str | None] = mapped_column(Text)
     current_lat: Mapped[float | None] = mapped_column(Float)
@@ -47,3 +48,46 @@ class TripStudentRow(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False)
     pickup_route_index: Mapped[int] = mapped_column(Integer, nullable=False)
     dropoff_route_index: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+# Catalog. Trips deliberately hold no foreign keys into these tables: a trip is a
+# snapshot, and history must survive catalog edits and deletions.
+
+
+class RouteRow(Base):
+    __tablename__ = "routes"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class RouteStopRow(Base):
+    __tablename__ = "route_stops"
+
+    route_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("routes.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    lat: Mapped[float] = mapped_column(Float, nullable=False)
+    lon: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class BusRow(Base):
+    __tablename__ = "buses"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    route_id: Mapped[str | None] = mapped_column(Text, ForeignKey("routes.id", ondelete="RESTRICT"))
+
+
+class StudentRow(Base):
+    __tablename__ = "students"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    route_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("routes.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    pickup_stop: Mapped[int] = mapped_column(Integer, nullable=False)
+    parent_token_hash: Mapped[str] = mapped_column(Text, nullable=False)

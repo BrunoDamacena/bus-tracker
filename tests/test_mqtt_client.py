@@ -73,5 +73,8 @@ def test_dispatch_trip_publishes_the_assignment_with_qos_1():
             return SimpleNamespace(rc=0)
 
     service.client = Client()  # type: ignore[assignment]
-    service.dispatch_trip("bus-7", "trip-1")
-    assert published == [("bus/bus-7/trip", {"trip_id": "trip-1"}, 1)]
+    service.dispatch_trip("bus-7", "trip-1", ({"lat": -19.9, "lon": -43.9}, {"lat": -19.8, "lon": -43.8}))
+    assert published == [("bus/bus-7/trip", {
+        "trip_id": "trip-1", "steps_per_segment": 300,
+        "stops": [{"lat": -19.9, "lon": -43.9}, {"lat": -19.8, "lon": -43.8}],
+    }, 1)]

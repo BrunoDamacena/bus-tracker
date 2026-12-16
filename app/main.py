@@ -6,11 +6,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.routes import create_router, register_error_handlers
+from app.application.catalog import CatalogService
 from app.application.trips import TripController
 from app.config import Settings
 from app.infrastructure.mqtt import MQTTService
+from app.infrastructure.persistence.memory_catalog import MemoryCatalog
 from app.infrastructure.persistence.postgres import PostgresTripRepository, create_engine
+from app.infrastructure.persistence.postgres_catalog import PostgresCatalog
 from app.infrastructure.websockets import WebSocketManager
+from app.seed import seed_demo_data
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -20,11 +24,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         queue_size=settings.websocket_queue_size,
         send_timeout_seconds=settings.websocket_send_timeout_seconds,
     )
-    repository = (
-        PostgresTripRepository(create_engine(settings.database_url))
-        if settings.database_url
-        else None  # the controller falls back to an in-memory repository
-    )
+    engine = create_engine(settings.database_url) if settings.database_url else None
+    repository = PostgresTripRepository(engine) if engine else None  # else: in memory
+    # Without a database the catalog lives in memory and starts with the demo data.
+    catalog_repository = PostgresCatalog(engine) if engine else MemoryCatalog()
+    catalog = CatalogService(catalog_repository)
     controller = TripController(
         mqtt,
         websockets,
@@ -35,6 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await controller.recover()
+        if engine is None:
+            await seed_demo_data(catalog_repository)
         mqtt.start(asyncio.get_running_loop(), controller.location_queue)
         consumer = asyncio.create_task(controller.consume_locations())
         try:
@@ -52,11 +58,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await websockets.stop()
                 finally:
                     mqtt.stop()
-                    if repository is not None:
-                        await repository.dispose()
+                    if engine is not None:
+                        await engine.dispose()
 
     app = FastAPI(title="School Bus Live Tracking", lifespan=lifespan)
-    app.include_router(create_router(controller, websockets, settings.admin_token))
+    app.include_router(create_router(controller, websockets, catalog, settings.admin_token))
     register_error_handlers(app)
     return app
 

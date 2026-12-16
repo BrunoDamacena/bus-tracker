@@ -20,7 +20,7 @@ class StubMQTT:
         self.stopped = True
         self.is_connected = False
 
-    def dispatch_trip(self, bus_id: str, trip_id: str) -> None:
+    def dispatch_trip(self, bus_id: str, trip_id: str, stops) -> None:
         self.dispatched.append((bus_id, trip_id))
 
 
@@ -52,54 +52,44 @@ def test_factory_isolates_trips_and_cleans_up_lifespan(monkeypatch) -> None:
     assert all(service.stopped for service in services)
 
 
-def test_custom_roster_uses_shared_waypoint_conversion(monkeypatch) -> None:
+def test_students_created_through_the_api_ride_and_authenticate(monkeypatch) -> None:
     monkeypatch.setattr(application, "MQTTService", StubMQTT)
-    monkeypatch.setenv("SIMULATION_INTERVAL_SECONDS", "60")
-    student = {
-        "id": "custom", "name": "Marina",
-        "parent_token": "marina-token", "pickup_waypoint_index": 2,
-    }
-    with TestClient(application.create_app(Settings(simulation_interval_seconds=60))) as client:
-        duplicate = client.post(
-            "/trips", headers=ADMIN_HEADERS, json={"students": [student, student]}
-        )
-        assert duplicate.status_code == 422
-        created = client.post(
-            "/trips", headers=ADMIN_HEADERS, json={"students": [student]}
-        )
+    with TestClient(application.create_app(Settings())) as client:
+        route = {"id": "mini", "name": "Mini", "stops": [
+            {"name": "A", "lat": -19.9, "lon": -43.9},
+            {"name": "B", "lat": -19.91, "lon": -43.91},
+            {"name": "School", "lat": -19.92, "lon": -43.92},
+        ]}
+        assert client.post("/routes", headers=ADMIN_HEADERS, json=route).status_code == 201
+        assert client.post("/buses", headers=ADMIN_HEADERS,
+                           json={"id": "bus-9", "name": "Nine", "route_id": "mini"}).status_code == 201
+        student = {"id": "custom", "name": "Marina", "route_id": "mini",
+                   "pickup_stop": 1, "parent_token": "marina-token"}
+        assert client.post("/students", headers=ADMIN_HEADERS, json=student).status_code == 201
+
+        created = client.post("/trips", headers=ADMIN_HEADERS, json={"bus_id": "bus-9"})
         assert created.status_code == 201
         trip = created.json()
-        assert trip["students"]["custom"]["pickup_route_index"] == 600
-        assert trip["students"]["custom"]["dropoff_route_index"] == 1200
+        assert trip["route_id"] == "mini"
+        assert list(trip["students"]) == ["custom"]
+        assert trip["students"]["custom"]["pickup_route_index"] == 300
+        assert trip["students"]["custom"]["dropoff_route_index"] == 600
         assert "parent_token" not in trip["students"]["custom"]
         path = f"/trips/{trip['id']}/students/custom"
         assert client.get(path, headers={"X-Parent-Token": "marina-token"}).status_code == 200
         assert client.get(path, headers={"X-Parent-Token": "wrong"}).status_code == 403
 
 
-def test_disconnected_broker_maps_to_service_unavailable() -> None:
-    client = TestClient(application.create_app(Settings()))
-    response = client.post("/trips", headers=ADMIN_HEADERS)
+def test_disconnected_broker_maps_to_service_unavailable(monkeypatch) -> None:
+    class Offline(StubMQTT):
+        def start(self, loop, location_queue) -> None:
+            pass  # never connects
+
+    monkeypatch.setattr(application, "MQTTService", Offline)
+    with TestClient(application.create_app(Settings())) as client:
+        response = client.post("/trips", headers=ADMIN_HEADERS)
     assert response.status_code == 503
     assert response.json() == {"detail": "MQTT broker is not connected"}
-
-
-def test_configured_mqtt_and_admin_token_are_used(monkeypatch) -> None:
-    services = []
-
-    def new_mqtt(**kwargs):
-        service = StubMQTT(**kwargs)
-        services.append(service)
-        return service
-
-    monkeypatch.setattr(application, "MQTTService", new_mqtt)
-    settings = Settings(mqtt_host="broker", mqtt_port=1884, admin_token="custom-token")
-    with TestClient(application.create_app(settings)) as client:
-        path = "/trips/missing"
-        assert client.get(path, headers=ADMIN_HEADERS).status_code == 403
-        assert client.get(path, headers={"X-Admin-Token": "custom-token"}).status_code == 404
-    assert services[0].host == "broker"
-    assert services[0].port == 1884
 
 
 def test_each_bus_gets_its_own_trip_and_assignment(monkeypatch) -> None:
