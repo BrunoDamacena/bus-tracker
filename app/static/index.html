@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>School Bus Live Tracking</title>
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>School bus live tracking</h1>
+    <button id="logout" hidden>Sign out</button>
+  </header>
+
+  <main>
+    <section id="login-panel">
+      <form id="login-form">
+        <label>Email <input id="email" type="email" autocomplete="username" required></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button>
+        <p id="login-error" class="error" role="alert"></p>
+        <p class="hint">Demo account: <code>maria@example.com</code> / <code>demo-password</code>
+          (Ana and Bruno, who board at the first stop).</p>
+      </form>
+    </section>
+
+    <section id="tracker-panel" hidden>
+      <ul id="children"></ul>
+      <p id="note" class="hint">The map shows a child's bus only while they are on board.</p>
+      <div id="map" aria-label="Bus location map"></div>
+    </section>
+  </main>
+
+  <script src="vendor/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

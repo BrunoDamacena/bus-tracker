@@ -156,6 +156,12 @@ curl -H "Authorization: Bearer <jwt>" http://localhost:8000/me/students
 
 Out of scope: OIDC / external identity providers, refresh tokens, login rate limiting, password reset and email verification.
 
+## The parent page and health
+
+`GET /` redirects to `/map/`, a small page (Leaflet and OpenStreetMap tiles) where a guardian signs in, sees their children and follows the ones whose trip is running. It uses only the endpoints above: `POST /auth/login`, `GET /me/students` and the `access_token` WebSocket (`wss://` when served over HTTPS). Its files live in `app/static/`.
+
+`GET /health` returns `200 {"status":"ok","mqtt":true,"database":true}` (no `database` key without one), or `503` with `"status":"unavailable"` when the broker or the database cannot be reached.
+
 ## Endpoints
 
 | Method | Path | Purpose |

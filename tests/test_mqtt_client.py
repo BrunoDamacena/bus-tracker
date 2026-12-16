@@ -78,3 +78,17 @@ def test_dispatch_trip_publishes_the_assignment_with_qos_1():
         "trip_id": "trip-1", "steps_per_segment": 300,
         "stops": [{"lat": -19.9, "lon": -43.9}, {"lat": -19.8, "lon": -43.8}],
     }, 1)]
+
+
+def test_broker_credentials_are_applied_when_given(monkeypatch) -> None:
+    calls: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        "paho.mqtt.client.Client.username_pw_set",
+        lambda self, username, password=None: calls.append((username, password)),
+    )
+
+    MQTTService(username="api", password="s3cret")
+    MQTTService()  # anonymous local-dev broker
+
+    assert calls == [("api", "s3cret")]
+

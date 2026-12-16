@@ -34,7 +34,10 @@ logger = logging.getLogger(__name__)
 class BusFleet:
     """Drives one simulated trip at a time per bus; a new assignment replaces the old one."""
 
-    def __init__(self, bus_ids: list[str], host: str, port: int, interval_seconds: float) -> None:
+    def __init__(
+        self, bus_ids: list[str], host: str, port: int, interval_seconds: float,
+        username: str | None = None, password: str | None = None,
+    ) -> None:
         self.bus_ids = bus_ids
         self.host, self.port = host, port
         self.interval_seconds = interval_seconds
@@ -44,6 +47,8 @@ class BusFleet:
         self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
         self.client.on_connect = self._on_connect
         self.client.on_message = self._on_message
+        if username is not None:
+            self.client.username_pw_set(username, password)
 
     def _on_connect(
         self, client: mqtt.Client, userdata: Any, flags: mqtt.ConnectFlags,
@@ -114,7 +119,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     fleet = BusFleet(
         args.bus_ids or [DEFAULT_BUS_ID], settings.mqtt_host, settings.mqtt_port,
-        settings.simulation_interval_seconds,
+        settings.simulation_interval_seconds, settings.mqtt_username, settings.mqtt_password,
     )
     try:
         asyncio.run(fleet.run())

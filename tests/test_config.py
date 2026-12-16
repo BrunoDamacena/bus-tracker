@@ -97,3 +97,13 @@ def test_database_url_is_optional_and_read_from_environment(monkeypatch) -> None
     assert Settings.model_validate({}).database_url is None
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db/x")
     assert Settings.from_env(Path("missing.env")).database_url == "postgresql://u:p@db/x"
+
+
+def test_mqtt_credentials_must_be_set_together() -> None:
+    assert Settings().mqtt_username is None
+    assert Settings(mqtt_username="api", mqtt_password="pw").mqtt_username == "api"
+    with pytest.raises(ValidationError, match="together"):
+        Settings(mqtt_username="api")
+    with pytest.raises(ValidationError, match="together"):
+        Settings(mqtt_password="pw")
+

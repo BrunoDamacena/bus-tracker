@@ -42,3 +42,17 @@ async def test_reassignment_replaces_the_buses_running_trip_without_touching_oth
         runner.cancel()
         await asyncio.gather(runner, return_exceptions=True)
     assert sorted(cancelled) == ["t-1", "t-2", "t-3"]
+
+
+def test_the_fleet_signs_in_to_the_broker_when_given_credentials(monkeypatch) -> None:
+    calls: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        "paho.mqtt.client.Client.username_pw_set",
+        lambda self, username, password=None: calls.append((username, password)),
+    )
+
+    BusFleet(["bus-1"], "localhost", 1883, 1.0, "simulator", "pw")
+    BusFleet(["bus-1"], "localhost", 1883, 1.0)
+
+    assert calls == [("simulator", "pw")]
+

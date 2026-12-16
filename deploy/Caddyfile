@@ -1,0 +1,23 @@
+# Public entry point. Caddy gets and renews a TLS certificate for {$DOMAIN} on its own
+# (Let's Encrypt); for "localhost" it uses a local CA instead, which is how the stack is tested.
+{$DOMAIN} {
+	# Only what a parent needs is public. The catalog and trip-control endpoints stay on the
+	# internal network (reach them from the host through the loopback port, see deploy/README.md).
+	@public path / /map /map/* /auth/login /me/students /trips/*/students/* /trips/*/students/*/location
+	handle @public {
+		reverse_proxy api:8000
+	}
+	handle {
+		respond "Not found" 404
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		# connect-src names wss:// explicitly: not every browser lets 'self' cover WebSockets.
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' wss://{$DOMAIN}; frame-ancestors 'none'"
+	}
+
+	# No access log on purpose: WebSocket URLs carry ?access_token=.
+}
