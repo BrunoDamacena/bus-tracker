@@ -1,9 +1,10 @@
 """Shared test data: the demo catalog expressed as trip plans and sampled routes."""
 from app.application.trips import TripController
 from app.domain.buses import STEPS_PER_SEGMENT
+from app.domain.catalog import Student
 from app.domain.models import StudentDefinition, TripState
 from app.domain.tokens import hash_token
-from app.domain.trips import TripPlan, plan_trip
+from app.domain.trips import TripPlan, plan_trip, student_definition
 from app.seed import ROUTE_1, STUDENTS
 from app.simulation.route import interpolate_route
 
@@ -16,11 +17,8 @@ ROUTE = interpolate_route(list(PLAN_1.stops), STEPS_PER_SEGMENT)
 def build_student_definition(
     student_id: str, name: str, parent_token: str, pickup_stop: int
 ) -> StudentDefinition:
-    return StudentDefinition(
-        id=student_id, name=name, parent_token_hash=hash_token(parent_token),
-        pickup_route_index=pickup_stop * STEPS_PER_SEGMENT,
-        dropoff_route_index=(len(ROUTE_1.stops) - 1) * STEPS_PER_SEGMENT,
-    )
+    student = Student(student_id, name, ROUTE_1.id, pickup_stop, hash_token(parent_token))
+    return student_definition(student, len(ROUTE_1.stops) - 1)
 
 
 async def start_demo(
@@ -29,10 +27,10 @@ async def start_demo(
     bus_id: str = "bus-1",
     route_length: int | None = None,
 ) -> TripState:
-    """Start a trip on ``bus-N`` driving ``route-N`` (route length overridable for short routes)."""
+    """Start a trip on ``bus_id`` and its own route (route length overridable for short routes)."""
     plan = TripPlan(
         bus_id=bus_id,
-        route_id=f"route-{bus_id.removeprefix('bus-')}",
+        route_id=f"route-of-{bus_id}",
         stops=PLAN_1.stops,
         definitions=definitions,
         route_length=route_length or PLAN_1.route_length,

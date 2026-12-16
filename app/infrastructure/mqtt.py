@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import math
 import threading
 from typing import Any
 
@@ -13,6 +12,7 @@ from paho.mqtt.reasoncodes import ReasonCode
 from app.domain.buses import (
     LOCATION_SUBSCRIPTION,
     bus_id_from_location_topic,
+    is_valid_coordinate,
     trip_assignment_payload,
     trip_topic,
 )
@@ -98,8 +98,7 @@ class MQTTService:
             lat, lon = float(raw["lat"]), float(raw["lon"])
             if not isinstance(trip_id, str) or not trip_id.strip():
                 raise ValueError("Missing trip identity")
-            if not (math.isfinite(lat) and math.isfinite(lon)
-                    and -90 <= lat <= 90 and -180 <= lon <= 180):
+            if not is_valid_coordinate(lat, lon):
                 raise ValueError("Invalid coordinates")
             location: Telemetry = {
                 "bus_id": bus_id, "trip_id": trip_id, "sequence": sequence, "lat": lat, "lon": lon,

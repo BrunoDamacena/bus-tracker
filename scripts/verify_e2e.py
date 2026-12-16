@@ -12,7 +12,7 @@ import httpx
 import websockets
 
 from app.config import Settings
-from app.domain.buses import STEPS_PER_SEGMENT
+from app.domain.buses import STEPS_PER_SEGMENT, route_length
 from app.simulation.route import interpolate_route
 
 # (bus, route, [(student, parent token)]): the first student boards at the first stop.
@@ -88,7 +88,7 @@ async def receive_trip(client: httpx.AsyncClient, bus_id: str) -> str:
 
 async def main() -> None:
     settings = Settings.from_env()
-    print(f"each trip takes about {1201 * settings.simulation_interval_seconds:.0f}s at "
+    print(f"each trip takes about {route_length(5) * settings.simulation_interval_seconds:.0f}s at "
           f"SIMULATION_INTERVAL_SECONDS={settings.simulation_interval_seconds}; "
           "the simulator must use the same value", flush=True)
     async with httpx.AsyncClient(

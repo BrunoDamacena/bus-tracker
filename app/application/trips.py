@@ -70,9 +70,9 @@ class TripController:
     async def start(self, plan: TripPlan) -> TripState:
         """Start a trip from a plan snapshotted from the catalog (resolved before taking the lock)."""
         async with self._lock:
-            if plan.bus_id in self.active:
+            if self.is_bus_active(plan.bus_id):
                 raise TripInProgress(f"Bus {plan.bus_id} already has a trip in progress")
-            if any(a.route_id == plan.route_id for a in self.active.values()):
+            if self.is_route_active(plan.route_id):
                 raise TripInProgress(f"Route {plan.route_id} already has a trip in progress")
             if not self.dispatcher.is_connected:
                 raise BrokerUnavailable("MQTT broker is not connected")

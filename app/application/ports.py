@@ -1,4 +1,5 @@
 """Interfaces the application layer depends on; infrastructure implements them."""
+from collections.abc import Sequence
 from typing import Protocol, TypeVar
 
 from app.domain.catalog import Bus, Route, Student
@@ -42,7 +43,7 @@ class TripRepository(Protocol):
 class Store(Protocol[T]):
     """Keyed storage for one catalog entity. ``save`` is an upsert."""
 
-    async def list(self) -> list[T]: ...
+    async def list(self) -> Sequence[T]: ...
 
     async def get(self, entity_id: str) -> T | None: ...
 
@@ -52,7 +53,7 @@ class Store(Protocol[T]):
 
 
 class StudentStore(Store[Student], Protocol):
-    async def on_route(self, route_id: str) -> list[Student]: ...
+    async def on_route(self, route_id: str) -> Sequence[Student]: ...
 
 
 class CatalogRepository(Protocol):

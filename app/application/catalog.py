@@ -1,5 +1,7 @@
 """Catalog rules: referential integrity and trip planning, independent of storage."""
-from app.application.ports import CatalogRepository
+from collections.abc import Sequence
+
+from app.application.ports import CatalogRepository, Store, T
 from app.domain.catalog import Bus, Route, Student
 from app.domain.errors import CatalogConflict, CatalogInvalid, CatalogNotFound
 from app.domain.trips import TripPlan, plan_trip
@@ -40,8 +42,7 @@ class CatalogService:
         return student
 
     async def delete_route(self, route_id: str) -> None:
-        if await self.repo.routes.get(route_id) is None:
-            raise CatalogNotFound("Route not found")
+        await self.get_route(route_id)
         if await self.repo.students.on_route(route_id):
             raise CatalogConflict("Route still has students; remove or move them first")
         if any(bus.route_id == route_id for bus in await self.repo.buses.list()):
@@ -56,23 +57,30 @@ class CatalogService:
         if not await self.repo.students.delete(student_id):
             raise CatalogNotFound("Student not found")
 
+    async def list_routes(self) -> Sequence[Route]:
+        return await self.repo.routes.list()
+
+    async def list_buses(self) -> Sequence[Bus]:
+        return await self.repo.buses.list()
+
+    async def list_students(self) -> Sequence[Student]:
+        return await self.repo.students.list()
+
     async def get_route(self, route_id: str) -> Route:
-        route = await self.repo.routes.get(route_id)
-        if route is None:
-            raise CatalogNotFound("Route not found")
-        return route
+        return await self._require(self.repo.routes, route_id, "Route")
 
     async def get_bus(self, bus_id: str) -> Bus:
-        bus = await self.repo.buses.get(bus_id)
-        if bus is None:
-            raise CatalogNotFound("Bus not found")
-        return bus
+        return await self._require(self.repo.buses, bus_id, "Bus")
 
     async def get_student(self, student_id: str) -> Student:
-        student = await self.repo.students.get(student_id)
-        if student is None:
-            raise CatalogNotFound("Student not found")
-        return student
+        return await self._require(self.repo.students, student_id, "Student")
+
+    @staticmethod
+    async def _require(store: Store[T], entity_id: str, label: str) -> T:
+        entity = await store.get(entity_id)
+        if entity is None:
+            raise CatalogNotFound(f"{label} not found")
+        return entity
 
     async def plan_trip(self, bus_id: str, route_id: str | None) -> TripPlan:
         """Resolve a trip's bus, route and roster from the catalog (before any trip lock)."""

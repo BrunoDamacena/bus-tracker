@@ -44,6 +44,11 @@ def bus_id_from_trip_topic(topic: str) -> str | None:
     return _bus_id_from_topic(topic, "trip")
 
 
+def is_valid_coordinate(lat: float, lon: float) -> bool:
+    return (math.isfinite(lat) and math.isfinite(lon)
+            and -90 <= lat <= 90 and -180 <= lon <= 180)
+
+
 def route_length(stop_count: int, steps_per_segment: int = STEPS_PER_SEGMENT) -> int:
     """Number of GPS fixes along a route with ``stop_count`` stops."""
     return (stop_count - 1) * steps_per_segment + 1
@@ -73,11 +78,7 @@ def parse_trip_assignment(payload: bytes | bytearray) -> TripAssignment | None:
         stops = tuple({"lat": float(s["lat"]), "lon": float(s["lon"])} for s in raw["stops"])
     except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
-    valid_stops = len(stops) >= 2 and all(
-        math.isfinite(s["lat"]) and math.isfinite(s["lon"])
-        and -90 <= s["lat"] <= 90 and -180 <= s["lon"] <= 180
-        for s in stops
-    )
+    valid_stops = len(stops) >= 2 and all(is_valid_coordinate(s["lat"], s["lon"]) for s in stops)
     valid_steps = type(steps) is int and 1 <= steps <= MAX_STEPS_PER_SEGMENT
     if not (isinstance(trip_id, str) and trip_id.strip() and valid_stops and valid_steps):
         return None

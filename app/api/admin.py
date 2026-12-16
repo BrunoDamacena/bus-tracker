@@ -19,15 +19,15 @@ def create_admin_router(
 
     @router.post("/routes", status_code=status.HTTP_201_CREATED)
     async def create_route(body: RouteBody) -> RouteBody:
-        return RouteBody.of(await catalog.create_route(body.to_entity()))
+        return RouteBody.model_validate(await catalog.create_route(body.to_entity()))
 
     @router.get("/routes")
     async def list_routes() -> list[RouteBody]:
-        return [RouteBody.of(r) for r in await catalog.repo.routes.list()]
+        return [RouteBody.model_validate(r) for r in await catalog.list_routes()]
 
     @router.get("/routes/{route_id}")
     async def get_route(route_id: str) -> RouteBody:
-        return RouteBody.of(await catalog.get_route(route_id))
+        return RouteBody.model_validate(await catalog.get_route(route_id))
 
     @router.delete("/routes/{route_id}", status_code=no_content)
     async def delete_route(route_id: str) -> Response:
@@ -38,15 +38,15 @@ def create_admin_router(
 
     @router.post("/buses", status_code=status.HTTP_201_CREATED)
     async def create_bus(body: BusBody) -> BusBody:
-        return BusBody.of(await catalog.create_bus(body.to_entity()))
+        return BusBody.model_validate(await catalog.create_bus(body.to_entity()))
 
     @router.get("/buses")
     async def list_buses() -> list[BusBody]:
-        return [BusBody.of(b) for b in await catalog.repo.buses.list()]
+        return [BusBody.model_validate(b) for b in await catalog.list_buses()]
 
     @router.get("/buses/{bus_id}")
     async def get_bus(bus_id: str) -> BusBody:
-        return BusBody.of(await catalog.get_bus(bus_id))
+        return BusBody.model_validate(await catalog.get_bus(bus_id))
 
     @router.delete("/buses/{bus_id}", status_code=no_content)
     async def delete_bus(bus_id: str) -> Response:
@@ -60,15 +60,15 @@ def create_admin_router(
         student = Student(
             body.id, body.name, body.route_id, body.pickup_stop, hash_token(body.parent_token)
         )
-        return StudentView.of(await catalog.create_student(student))
+        return StudentView.model_validate(await catalog.create_student(student))
 
     @router.get("/students")
     async def list_students() -> list[StudentView]:
-        return [StudentView.of(s) for s in await catalog.repo.students.list()]
+        return [StudentView.model_validate(s) for s in await catalog.list_students()]
 
     @router.get("/students/{student_id}")
     async def get_student(student_id: str) -> StudentView:
-        return StudentView.of(await catalog.get_student(student_id))
+        return StudentView.model_validate(await catalog.get_student(student_id))
 
     @router.delete("/students/{student_id}", status_code=no_content)
     async def delete_student(student_id: str) -> Response:

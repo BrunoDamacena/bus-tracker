@@ -1,4 +1,5 @@
 """Database-free catalog: the default without DATABASE_URL, and the test fake."""
+from collections.abc import Sequence
 from typing import Generic, TypeVar
 
 from app.domain.catalog import Bus, Route, Student
@@ -24,7 +25,7 @@ class MemoryStore(Generic[T]):
 
 
 class MemoryStudentStore(MemoryStore[Student]):
-    async def on_route(self, route_id: str) -> list[Student]:
+    async def on_route(self, route_id: str) -> Sequence[Student]:
         return [s for s in await self.list() if s.route_id == route_id]
 
 

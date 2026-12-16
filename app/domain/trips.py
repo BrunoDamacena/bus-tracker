@@ -1,4 +1,5 @@
 """Pure trip rules: no I/O, no asyncio, no locks. Unit-testable in isolation."""
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.domain.buses import STEPS_PER_SEGMENT, route_length
@@ -22,16 +23,21 @@ class TripPlan:
     route_length: int
 
 
-def plan_trip(bus_id: str, route: Route, students: list[Student]) -> TripPlan:
+def student_definition(student: Student, last_stop: int) -> StudentDefinition:
+    """Stops become route indexes: stop ``k`` is the ``k * STEPS_PER_SEGMENT``-th GPS fix."""
+    return StudentDefinition(
+        id=student.id,
+        name=student.name,
+        parent_token_hash=student.parent_token_hash,
+        pickup_route_index=student.pickup_stop * STEPS_PER_SEGMENT,
+        dropoff_route_index=last_stop * STEPS_PER_SEGMENT,
+    )
+
+
+def plan_trip(bus_id: str, route: Route, students: Sequence[Student]) -> TripPlan:
     last = len(route.stops) - 1
     definitions = tuple(
-        StudentDefinition(
-            id=student.id,
-            name=student.name,
-            parent_token_hash=student.parent_token_hash,
-            pickup_route_index=student.pickup_stop * STEPS_PER_SEGMENT,
-            dropoff_route_index=last * STEPS_PER_SEGMENT,
-        )
+        student_definition(student, last)
         for student in sorted(students, key=lambda s: (s.pickup_stop, s.id))
     )
     return TripPlan(
