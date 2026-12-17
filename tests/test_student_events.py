@@ -4,6 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.api.rate_limit import LoginLimiter
 from app.api.routes import create_router
 from app.application.catalog import CatalogService
 from app.application.trips import ActiveTrip, TripController
@@ -46,7 +47,7 @@ def test_connection_receives_current_status_first(student_status):
     controller, manager = make_trip()
     controller.trips["trip-a"]["students"]["student-1"]["status"] = student_status
     app = FastAPI()
-    app.include_router(create_router(controller, manager, seeded_catalog(), "admin", TOKENS))
+    app.include_router(create_router(controller, manager, seeded_catalog(), "admin", TOKENS, LoginLimiter(5, 20, 300)))
     with TestClient(app) as client:
         path = f"/trips/trip-a/students/student-1/location?access_token={token('guardian-1')}"
         with client.websocket_connect(path) as websocket:
@@ -81,7 +82,7 @@ def test_late_connection_to_failed_trip_receives_failure_without_gps():
     controller.trips["trip-a"]["failure_reason"] = "TELEMETRY_TIMEOUT"
     controller.active.clear()
     app = FastAPI()
-    app.include_router(create_router(controller, manager, seeded_catalog(), "admin", TOKENS))
+    app.include_router(create_router(controller, manager, seeded_catalog(), "admin", TOKENS, LoginLimiter(5, 20, 300)))
     with TestClient(app) as client:
         path = f"/trips/trip-a/students/student-1/location?access_token={token('guardian-1')}"
         with client.websocket_connect(path) as websocket:

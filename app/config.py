@@ -16,6 +16,10 @@ class Settings(BaseModel):
     # (tokens then stop working on restart), which is only right for a single-process demo.
     jwt_secret: str | None = Field(default=None, min_length=32)
     access_token_ttl_seconds: int = Field(default=3600, ge=1)
+    # Failed sign-ins allowed per window: for one email from one address, and per address overall.
+    login_attempts_per_account: int = Field(default=5, ge=1)
+    login_attempts_per_address: int = Field(default=20, ge=1)
+    login_window_seconds: float = Field(default=300.0, gt=0, allow_inf_nan=False)
     simulation_interval_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     telemetry_timeout_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
     websocket_queue_size: int = Field(default=128, ge=1)

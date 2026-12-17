@@ -156,6 +156,10 @@ curl -H "Authorization: Bearer <jwt>" http://localhost:8000/me/students
 
 Out of scope: OIDC / external identity providers, refresh tokens, login rate limiting, password reset and email verification.
 
+## Sign-in limits
+
+`POST /auth/login` counts failed attempts only: by default 5 per email from one address and 20 per address overall, in a sliding 5-minute window. Beyond that it answers `429` with `Retry-After`, without looking at the password. There is deliberately no limit per email alone, which would let anyone lock a parent out. When too many password checks are already running it answers `503` with `Retry-After: 1`. Counters are in memory and reset when the API restarts.
+
 ## The parent page and health
 
 `GET /` redirects to `/map/`, a small page (Leaflet and OpenStreetMap tiles) where a guardian signs in, sees their children and follows the ones whose trip is running. It uses only the endpoints above: `POST /auth/login`, `GET /me/students` and the `access_token` WebSocket (`wss://` when served over HTTPS). Its files live in `app/static/`.

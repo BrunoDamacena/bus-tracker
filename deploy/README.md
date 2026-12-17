@@ -39,6 +39,30 @@ The demo guardian accounts share that password **on purpose** (they are public d
 they only ever see their own demo children. The catalog and trip controls are protected by
 `ADMIN_TOKEN` and are not reachable from the internet (see below).
 
+## Behind a Cloudflare Tunnel instead
+
+Use this when you cannot or do not want to open router ports (for example behind CGNAT). You
+need a domain managed by Cloudflare.
+
+1. In the Cloudflare dashboard (Zero Trust, Networks, Tunnels) create a tunnel and copy its token.
+2. Add a public hostname to it for your domain, with service **`http://caddy:80`**.
+   **Never point it at `api:8000`**: that would publish the admin endpoints and `/docs`.
+3. In `deploy/.env` set `DOMAIN` to that hostname and `CLOUDFLARE_TUNNEL_TOKEN` to the token.
+4. Start with both files (add `--profile driver` for the demo driver):
+
+```bash
+docker compose --env-file deploy/.env -f deploy/compose.yml -f deploy/compose.tunnel.yml up -d --build
+```
+
+Skip the DNS and port steps above. Caddy publishes no ports in this mode, serves plain HTTP on
+the internal network and takes the visitor's address from `CF-Connecting-IP`. Cloudflare
+terminates TLS, so it can see the traffic, including passwords and tokens. Keep passing both
+`-f` files on every later command, or Caddy switches back to direct mode.
+
+Cloudflare's free plan also offers one rate limiting rule. It can absorb floods on
+`/auth/login` before they reach your network, but its window is too short to stop password
+guessing; the API's own limit does that.
+
 ## What is and is not public
 
 | Reachable from the internet | Only from the server |
@@ -97,7 +121,7 @@ python -m scripts.verify_e2e
 
 ## Known limits
 
-- No login rate limiting: put one in front (Caddy plugin, `fail2ban`, a CDN) for a long-lived deployment.
+- Sign-in limits are per address: guessing spread over many addresses is only slowed per address.
 - External devices cannot connect to the broker (no published port, no TLS listener). A real
   fleet would add a TLS listener, one broker user per device and `bus/%u/location` ACLs.
 - One API process (see above), so no horizontal scaling.

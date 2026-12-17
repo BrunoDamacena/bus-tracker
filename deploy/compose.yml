@@ -21,6 +21,8 @@ services:
       - "${HTTPS_PORT:-443}:443"
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN (a public hostname, or localhost to test locally)}
+      SITE_ADDRESS: ${DOMAIN}
+      CLIENT_ADDRESS: "{remote_host}"   # visitors connect to Caddy directly
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data      # certificates: keep, or renewals can hit Let's Encrypt rate limits
@@ -41,6 +43,9 @@ services:
       MQTT_PASSWORD: ${MQTT_API_PASSWORD:?set MQTT_API_PASSWORD}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (32+ characters)}
+      # Believe Caddy's X-Forwarded-For. "*" is safe only because nothing else can reach this
+      # port from outside: it is on the internal network and the host's loopback.
+      FORWARDED_ALLOW_IPS: "*"
       TELEMETRY_TIMEOUT_SECONDS: 15
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]

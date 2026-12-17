@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api.auth import TokenService
+from app.api.rate_limit import LoginLimiter
 from app.api.routes import create_router, register_error_handlers
 from app.application.catalog import CatalogService
 from app.application.trips import TripController
@@ -37,6 +38,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger.warning("JWT_SECRET is not set: using a random per-process secret, so parent "
                        "tokens stop working when the API restarts")
     tokens = TokenService(jwt_secret, settings.access_token_ttl_seconds)
+    limiter = LoginLimiter(
+        max_per_account=settings.login_attempts_per_account,
+        max_per_address=settings.login_attempts_per_address,
+        window_seconds=settings.login_window_seconds,
+    )
     mqtt = MQTTService(
         host=settings.mqtt_host, port=settings.mqtt_port,
         username=settings.mqtt_username, password=settings.mqtt_password,
@@ -105,7 +111,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Same origin as the API (no CORS) and under a prefix that cannot shadow any API route.
     app.mount("/map", StaticFiles(directory=STATIC_DIR, html=True), name="map")
-    app.include_router(create_router(controller, websockets, catalog, settings.admin_token, tokens))
+    app.include_router(
+        create_router(controller, websockets, catalog, settings.admin_token, tokens, limiter)
+    )
     register_error_handlers(app)
     return app
 

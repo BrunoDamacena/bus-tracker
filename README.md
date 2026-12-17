@@ -135,6 +135,7 @@ Copy `.env.example` to `.env`. Shell variables take precedence. Restart the API 
 | `MQTT_HOST` / `MQTT_PORT` | `localhost` / `1883` | Broker (`mosquitto` inside compose) |
 | `ADMIN_TOKEN` | `demo-admin-token` | Admin endpoints and the verifier |
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | unset | Broker credentials (both or neither; unset means an anonymous local broker) |
+| `LOGIN_ATTEMPTS_PER_ACCOUNT`, `LOGIN_ATTEMPTS_PER_ADDRESS`, `LOGIN_WINDOW_SECONDS` | `5`, `20`, `300` | Failed sign-ins allowed per window before `429` |
 | `JWT_SECRET` | random per process | Signs parent access tokens (32+ characters) |
 | `ACCESS_TOKEN_TTL_SECONDS` | `3600` | Parent access token lifetime |
 | `SIMULATION_INTERVAL_SECONDS` | `1` | Interval between GPS updates (read by the simulator process) |
