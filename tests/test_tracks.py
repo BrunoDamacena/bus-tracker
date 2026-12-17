@@ -1,7 +1,7 @@
 """Every shipped GPX track, replayed through the real trip rules."""
 import pytest
 
-from app.domain.geo import distance_m, within_fence
+from app.domain.geo import distance_m, fences_overlap, within_fence
 from app.domain.status import StudentStatus
 from app.domain.trips import apply_location, build_trip, plan_trip
 from app.seed import ROUTES, STUDENTS
@@ -10,6 +10,7 @@ from app.simulation.tracks import load_tracks, route_fixes, serves
 
 @pytest.mark.parametrize("route", ROUTES, ids=lambda route: route.id)
 def test_a_track_takes_every_student_from_their_stop_to_school(route) -> None:
+    assert not fences_overlap([stop.location for stop in route.stops])  # the API's own rule
     plan = plan_trip("bus", route, [s for s in STUDENTS if s.route_id == route.id])
     fixes = route_fixes(plan.stops, steps_per_segment=2)
     assert tuple(fixes) in load_tracks()  # a recorded track, not straight lines

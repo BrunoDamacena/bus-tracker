@@ -33,7 +33,9 @@ docker compose --env-file deploy/.env -f deploy/compose.yml up -d --build
 docker compose --env-file deploy/.env -f deploy/compose.yml --profile driver up -d --build
 ```
 
-Open `https://<your domain>/` and sign in as `maria@example.com` / `demo-password`.
+Open `https://<your domain>/` and sign in with the password `demo-password` as `maria@example.com`
+(Belo Horizonte), `julia@example.com` (same bus, later stops), `sofia@example.com` (São Paulo) or
+`beatriz@example.com` (Rio de Janeiro).
 
 The demo guardian accounts share that password **on purpose** (they are public demo data), and
 they only ever see their own demo children. The catalog and trip controls are protected by
