@@ -83,7 +83,8 @@ function onEvent(child, event) {
     const point = [event.location.lat, event.location.lon];
     child.marker.setLatLng(point).addTo(map);
     child.trail.addLatLng(point);
-    if (child.trail.getLatLngs().length === 1) map.setView(point, 14);
+    if (child.trail.getLatLngs().length === 1) map.setView(point, 15);
+    else if (!map.getBounds().contains(point)) map.panTo(point); // follow a bus that drives off screen
   } else if (event.type === "trip_status" && event.status === "FAILED") {
     setStatus(child, "Tracking lost");
   }

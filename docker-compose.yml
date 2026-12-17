@@ -38,7 +38,7 @@ services:
   simulator:
     profiles: ["app"]
     build: .
-    command: ["python", "-m", "app.simulation.device", "--bus-id", "bus-1", "--bus-id", "bus-2"]
+    command: ["python", "-m", "app.simulation.device", "--bus-id", "bus-1", "--bus-id", "bus-2", "--bus-id", "bus-3", "--bus-id", "bus-4"]
     restart: unless-stopped
     environment:
       MQTT_HOST: mosquitto

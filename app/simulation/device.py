@@ -25,8 +25,8 @@ from app.domain.buses import (
     parse_trip_assignment,
     trip_topic,
 )
-from app.simulation.route import interpolate_route
 from app.simulation.simulator import simulate_trip
+from app.simulation.tracks import route_fixes
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ class BusFleet:
         logger.info("%s starting trip %s", bus_id, trip_id)
         try:
             # The route arrives with the assignment, so any route can be driven.
-            route = interpolate_route(list(assignment.stops), assignment.steps_per_segment)
+            route = route_fixes(assignment.stops, assignment.steps_per_segment)
             await simulate_trip(
                 self.client.publish, route, self.interval_seconds, trip_id=trip_id, bus_id=bus_id
             )

@@ -10,7 +10,7 @@ from app.application.catalog import CatalogService
 from app.domain.catalog import Bus, Guardian, Route, Stop, Student
 from app.infrastructure.persistence.postgres import create_engine
 from app.infrastructure.persistence.postgres_catalog import PostgresCatalog
-from app.seed import ROUTE_1, STUDENTS, seed_demo_data
+from app.seed import BUSES, ROUTE_1, STUDENTS, seed_demo_data
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -53,7 +53,7 @@ async def test_seed_is_idempotent_and_complete(catalog) -> None:
     await seed_demo_data(catalog)
 
     assert len(await catalog.students.list()) == len(STUDENTS)
-    assert len(await catalog.buses.list()) == 2
+    assert len(await catalog.buses.list()) == len(BUSES)
     on_route = await catalog.students.on_route("route-2")
     assert {s.id for s in on_route} == {"student-11", "student-12", "student-13", "student-14"}
 

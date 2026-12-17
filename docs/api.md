@@ -4,14 +4,16 @@
 
 Trips run on what the catalog describes: **buses**, **routes** (ordered stops; the last stop is the school and every student's drop-off) and **students** (each assigned to a route and a pickup stop) and **guardians** (parent accounts linked to the students they may follow). Load the demo data with `python -m app.seed` (the compose stack does this for you); without a database the API starts with it already loaded.
 
-The demo has two buses, each with its own route:
+The demo has four buses on real streets in three cities, each with its own route and GPS track:
 
 | Bus | Route | Stops | Students |
 | --- | --- | ---: | --- |
-| `bus-1` | `route-1` Centro-Sul | 5 | Ana, Bruno, Carla (stop 0); Diego, Elisa (1); Felipe, Gabriela, Hugo (2); Isabela, Joao (3) |
-| `bus-2` | `route-2` Pampulha | 4 | Lara, Miguel (stop 0); Nina (1); Otavio (2) |
+| `bus-1` | `route-1` Belo Horizonte, Centro-Sul | 9 | Ana, Bruno, Carla (stop 0); Diego (1); Elisa (2); Felipe (3); Gabriela (4); Hugo (5); Isabela (6); Joao (7) |
+| `bus-2` | `route-2` Belo Horizonte, Pampulha | 4 | Lara, Miguel (stop 0); Nina (1); Otavio (2) |
+| `bus-3` | `route-3` São Paulo, Pinheiros to Vila Mariana | 5 | Pedro (0); Rafaela (1); Samuel (2); Tais (3) |
+| `bus-4` | `route-4` Rio de Janeiro, Leblon to Flamengo | 5 | Ursula (0); Vitor (1); Yasmin (2); Caio (3) |
 
-The demo also has eight guardians, all with the password `demo-password` (demo data only): `maria@example.com` follows Ana and Bruno (siblings), `carlos@example.com` follows Carla and Diego, `paula@example.com` follows Diego and Elisa (Diego has two guardians), `fernanda@example.com` follows Lara and Miguel, `tiago@example.com` follows Nina, and so on (see `app/seed.py`).
+The demo also has twelve guardians, all with the password `demo-password` (demo data only): `maria@example.com` follows Ana and Bruno (siblings), `carlos@example.com` follows Carla and Diego, `paula@example.com` follows Diego and Elisa (Diego has two guardians), `fernanda@example.com` follows Lara and Miguel, `tiago@example.com` follows Nina, `sofia@example.com` (São Paulo) follows Pedro and Rafaela, `beatriz@example.com` (Rio) follows Ursula and Vitor, and so on (see `app/seed.py`).
 
 A student receives locations from the first fix inside their pickup stop's geofence until the first fix inside the school's geofence (see [boarding rules](#boarding-and-drop-off)).
 
@@ -21,15 +23,15 @@ All catalog endpoints need `X-Admin-Token`. IDs use letters, digits, `_` and `-`
 
 ```bash
 curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
-  -d '{"id":"route-3","name":"Savassi","stops":[{"name":"A","lat":-19.93,"lon":-43.93},{"name":"School","lat":-19.92,"lon":-43.93}]}' \
+  -d '{"id":"route-9","name":"Savassi","stops":[{"name":"A","lat":-19.93,"lon":-43.93},{"name":"School","lat":-19.92,"lon":-43.93}]}' \
   http://localhost:8000/routes
 curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
-  -d '{"id":"bus-3","name":"Bus 3","route_id":"route-3"}' http://localhost:8000/buses
+  -d '{"id":"bus-9","name":"Bus 9","route_id":"route-9"}' http://localhost:8000/buses
 curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
-  -d '{"id":"student-20","name":"Marina","route_id":"route-3","pickup_stop":0}' \
+  -d '{"id":"student-50","name":"Marina","route_id":"route-9","pickup_stop":0}' \
   http://localhost:8000/students
 curl -X POST -H "X-Admin-Token: demo-admin-token" -H "Content-Type: application/json" \
-  -d '{"id":"guardian-20","name":"Marina'"'"'s mom","email":"mom@example.com","password":"a-long-password","student_ids":["student-20"]}' \
+  -d '{"id":"guardian-50","name":"Marina'"'"'s mom","email":"mom@example.com","password":"a-long-password","student_ids":["student-50"]}' \
   http://localhost:8000/guardians
 ```
 

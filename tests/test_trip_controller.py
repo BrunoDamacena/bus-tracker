@@ -165,7 +165,7 @@ def first_board(sequences: list[int], pickup_stop: int) -> int:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("sequences", [[0, 299, 301, 1200], [601, 1200], [1200]])
+@pytest.mark.parametrize("sequences", [[0, 299, 301, 2400], [601, 2400], [2400]])
 async def test_gaps_cross_shared_pickups_without_replaying_gps(sequences, caplog) -> None:
     controller = make_controller()
     first = await start_demo(controller)

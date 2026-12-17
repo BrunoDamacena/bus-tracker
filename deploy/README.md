@@ -33,7 +33,9 @@ docker compose --env-file deploy/.env -f deploy/compose.yml up -d --build
 docker compose --env-file deploy/.env -f deploy/compose.yml --profile driver up -d --build
 ```
 
-Open `https://<your domain>/` and sign in as `maria@example.com` / `demo-password`.
+Open `https://<your domain>/` and sign in with the password `demo-password` as `maria@example.com`
+(Belo Horizonte), `julia@example.com` (same bus, later stops), `sofia@example.com` (São Paulo) or
+`beatriz@example.com` (Rio de Janeiro).
 
 The demo guardian accounts share that password **on purpose** (they are public demo data), and
 they only ever see their own demo children. The catalog and trip controls are protected by
@@ -90,8 +92,8 @@ there is no anonymous access. The broker port is not published at all.
   losing it on every redeploy can hit Let's Encrypt rate limits).
 - **Logs.** There is no access log, and Uvicorn's WebSocket lines have `?access_token=` redacted,
   because the WebSocket URL carries the token (browsers cannot set headers on a WebSocket).
-- **Trip length.** A trip lasts about 1200 × `SIMULATION_INTERVAL_SECONDS`
-  (0.25 s ≈ five minutes). `DRIVER_PAUSE_SECONDS` is the gap between trips.
+- **Trip length.** The tracks hold one fix per second of driving, so at the default
+  `SIMULATION_INTERVAL_SECONDS=1` a trip is real time (22–30 minutes); `0.25` is four times faster. `DRIVER_PAUSE_SECONDS` is the gap between trips.
 - **Updating.** `git pull`, then `up -d --build`. Migrations run first, and the demo seed is
   idempotent.
 - **Health.** `GET /health` (from the server) reports the broker and database connections; the
