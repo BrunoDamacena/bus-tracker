@@ -1,7 +1,8 @@
 """Brute-force protection for the login endpoint, held in memory (the API is a single process).
 
-Only *failed* attempts count, so people who sign in correctly are never limited, even when many
-share one address (mobile carriers, a school network). Failures are limited per client address
+Only *failed* attempts count, so successful sign-ins add nothing, however many people share one
+address (mobile carriers, a school network). But once an address reaches its failure limit, every
+sign-in from it waits out the window, right password or not. Failures are limited per client address
 and per (address, email) pair, never per email alone: that would let anyone lock a parent out by
 typing their address with a wrong password.
 """
