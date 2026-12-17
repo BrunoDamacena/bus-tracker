@@ -19,7 +19,9 @@
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
-		Referrer-Policy no-referrer
+		# OpenStreetMap blocks tile requests with no Referer. This sends other sites only the
+		# origin, never a path or query.
+		Referrer-Policy strict-origin-when-cross-origin
 		# connect-src names wss:// explicitly: not every browser lets 'self' cover WebSockets.
 		Content-Security-Policy "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' wss://{$DOMAIN}; frame-ancestors 'none'"
 	}
