@@ -17,6 +17,7 @@ from fastapi.security.utils import get_authorization_scheme_param
 
 from app.api.admin import create_admin_router
 from app.api.auth import InvalidToken, TokenService, admin_dependency, unauthorized
+from app.api.rate_limit import LoginLimiter, TooManyAttempts
 from app.api.schemas import ChildView, LoginRequest, StartTripRequest, TokenResponse
 from app.application.catalog import CatalogService
 from app.application.trips import TripController
@@ -35,6 +36,9 @@ from app.domain.models import StudentState, TripState
 from app.domain.passwords import verify_login
 from app.domain.status import TripStatus
 from app.infrastructure.websockets import WebSocketManager
+
+# scrypt is deliberately expensive; beyond this many at once, shed load instead of queueing.
+MAX_CONCURRENT_PASSWORD_CHECKS = 4
 
 
 def register_error_handlers(app: FastAPI) -> None:
@@ -63,6 +67,7 @@ def create_router(
     catalog: CatalogService,
     admin_token: str,
     tokens: TokenService,
+    limiter: LoginLimiter,
 ) -> APIRouter:
     router = APIRouter()
     require_admin = admin_dependency(admin_token)
@@ -109,16 +114,40 @@ def create_router(
     ) -> Guardian:
         return (await guardian_for(credentials.credentials if credentials else None))[0]
 
+    password_checks = 0
+
     @router.post("/auth/login")
-    async def login(body: LoginRequest) -> TokenResponse:
-        guardian = await catalog.find_guardian_by_email(body.email)
-        # In a thread, so scrypt never blocks the event loop; an unknown email costs the same as
-        # a wrong password and returns the same message.
-        valid = await asyncio.to_thread(
-            verify_login, body.password, guardian.password_hash if guardian else None
-        )
+    async def login(body: LoginRequest, request: Request) -> TokenResponse:
+        nonlocal password_checks
+        if password_checks >= MAX_CONCURRENT_PASSWORD_CHECKS:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Too busy, try again",
+                headers={"Retry-After": "1"},
+            )
+        # Behind a proxy this is the real client only because Uvicorn trusts its forwarded header.
+        address = request.client.host if request.client else "unknown"
+        try:
+            attempt = limiter.start(address, body.email)  # before any database or scrypt work
+        except TooManyAttempts as error:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=str(error),
+                headers={"Retry-After": str(error.retry_after)},
+            ) from None
+        password_checks += 1
+        try:
+            guardian = await catalog.find_guardian_by_email(body.email)
+            # In a thread, so scrypt never blocks the event loop; an unknown email costs the same
+            # as a wrong password and returns the same message.
+            valid = await asyncio.to_thread(
+                verify_login, body.password, guardian.password_hash if guardian else None
+            )
+        finally:
+            password_checks -= 1
         if guardian is None or not valid:
             raise unauthorized("Invalid email or password")
+        limiter.succeeded(attempt)
         return TokenResponse(
             access_token=tokens.issue(guardian.id), expires_in=tokens.ttl_seconds
         )

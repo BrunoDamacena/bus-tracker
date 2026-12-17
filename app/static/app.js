@@ -147,7 +147,11 @@ $("login-form").addEventListener("submit", async (event) => {
     body: JSON.stringify({ email: $("email").value, password: $("password").value }),
   });
   if (!response.ok) {
-    $("login-error").textContent = response.status === 401 ? "Invalid email or password." : "Sign in failed.";
+    const messages = {
+      401: "Invalid email or password.",
+      429: "Too many failed attempts. Please wait a few minutes.",
+    };
+    $("login-error").textContent = messages[response.status] ?? "Sign in failed. Try again shortly.";
     return;
   }
   sessionStorage.setItem(TOKEN_KEY, (await response.json()).access_token);

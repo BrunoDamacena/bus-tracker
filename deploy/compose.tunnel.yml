@@ -1,0 +1,22 @@
+# Publish the demo through a Cloudflare Tunnel: no open router ports, works behind CGNAT.
+# docker compose --env-file deploy/.env -f deploy/compose.yml -f deploy/compose.tunnel.yml up -d
+#
+# In the Cloudflare dashboard the tunnel's public hostname MUST point to http://caddy:80.
+# Pointing it at api:8000 would expose the admin endpoints and /docs to the internet.
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      caddy:
+        condition: service_started
+
+  caddy:
+    ports: !reset []          # reachable only through the tunnel
+    environment:
+      SITE_ADDRESS: ":80"     # plain HTTP inside the network; Cloudflare terminates TLS
+      # Caddy's peer is cloudflared, so take the visitor's address from Cloudflare's header.
+      CLIENT_ADDRESS: "{header.CF-Connecting-IP}"

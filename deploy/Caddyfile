@@ -1,11 +1,16 @@
-# Public entry point. Caddy gets and renews a TLS certificate for {$DOMAIN} on its own
-# (Let's Encrypt); for "localhost" it uses a local CA instead, which is how the stack is tested.
-{$DOMAIN} {
+# Public entry point. Normally SITE_ADDRESS is the domain, and Caddy gets and renews a TLS
+# certificate for it on its own (for "localhost" it uses a local CA, which is how the stack is
+# tested). Behind a Cloudflare Tunnel (compose.tunnel.yml) it is ":80": Cloudflare does TLS.
+{$SITE_ADDRESS} {
 	# Only what a parent needs is public. The catalog and trip-control endpoints stay on the
 	# internal network (reach them from the host through the loopback port, see deploy/README.md).
 	@public path / /map /map/* /auth/login /me/students /trips/*/students/* /trips/*/students/*/location
 	handle @public {
-		reverse_proxy api:8000
+		reverse_proxy api:8000 {
+			# The visitor's address, which the API rate limits on. Set here, so whatever a
+			# client sends in this header is discarded.
+			header_up X-Forwarded-For {$CLIENT_ADDRESS}
+		}
 	}
 	handle {
 		respond "Not found" 404
