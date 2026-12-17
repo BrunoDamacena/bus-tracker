@@ -55,7 +55,7 @@ alembic upgrade head
 python -m app.seed                      # demo buses, routes and students (idempotent)
 uvicorn app.main:app --reload
 # in another terminal: the simulated buses (the API only starts trips; buses drive them)
-python -m app.simulation.device --bus-id bus-1 --bus-id bus-2
+python -m app.simulation.device --bus-id bus-1 --bus-id bus-2 --bus-id bus-3 --bus-id bus-4
 ```
 
 Leave `DATABASE_URL` unset to run without a database: trips are then kept in memory only.
@@ -69,6 +69,8 @@ curl -X POST -H "Content-Type: application/json" \
   -d '{"email":"maria@example.com","password":"demo-password"}' http://localhost:8000/auth/login
 # ws://localhost:8000/trips/{trip_id}/students/student-1/location?access_token=<jwt>
 ```
+
+**Demo routes.** Four buses drive real streets in Belo Horizonte (the 10-student showcase route and Pampulha), São Paulo and Rio de Janeiro. Each route has a GPX track in [app/simulation/gpx](app/simulation/gpx): one fix per second, with stops, braking for corners and GPS noise. The simulator replays the track that visits a trip's stops, and draws straight lines for routes without one. `python -m scripts.generate_tracks` rebuilds them. Road geometry © OpenStreetMap contributors (ODbL), routed with OSRM.
 
 A browser page for parents is served at <http://localhost:8000/map/> (sign in as `maria@example.com` / `demo-password`, then start a trip). The full contract (endpoints, WebSocket events, failure semantics, demo roster) is in [docs/api.md](docs/api.md).
 
@@ -95,7 +97,7 @@ app/
 │   └── persistence/         #   tables.py; postgres*.py (SQLAlchemy); memory*.py (fakes / no-database default)
 ├── api/                     # Trip routes, admin CRUD (admin.py), schemas, error mapping
 ├── seed.py                  # Demo catalog; `python -m app.seed`
-└── simulation/              # device.py: the simulated buses (own process); route interpolation
+└── simulation/              # the simulated buses (own process) and the GPX tracks they drive
 migrations/                  # Alembic
 tests/                       # Unit tests (fakes) + integration/ (Postgres)
 scripts/verify_e2e.py        # Full MQTT -> WebSocket check against a running stack
@@ -163,14 +165,14 @@ alembic upgrade head && pytest -q
 
 The integration tests truncate `trips`, so point them at a test database, not one you care about.
 
-**End-to-end** (real broker, API and simulator; two sequential trips, then two buses driving concurrently; overlapping-trip protection per bus; guardians sign in and follow only their own child). Use the fast interval so a trip takes seconds instead of 20 minutes:
+**End-to-end** (real broker, API and simulator; two sequential trips, then two buses driving concurrently; overlapping-trip protection per bus; guardians sign in and follow only their own child). Use the fast interval so a trip takes seconds instead of 25 minutes:
 
 ```bash
 SIMULATION_INTERVAL_SECONDS=0.01 docker compose --profile app up --build -d
 python -m scripts.verify_e2e
 ```
 
-Or against host processes: start the API, then the simulator with the fast interval (`SIMULATION_INTERVAL_SECONDS=0.01 python -m app.simulation.device --bus-id bus-1 --bus-id bus-2`), then the same verifier.
+Or against host processes: start the API, then the simulator with the fast interval (`SIMULATION_INTERVAL_SECONDS=0.01 python -m app.simulation.device --bus-id bus-1 --bus-id bus-2 --bus-id bus-3 --bus-id bus-4`), then the same verifier.
 
 CI (`.github/workflows/ci.yml`) runs ruff, mypy, migrations, an `alembic check` that models match migrations, and the full suite against a Postgres service.
 

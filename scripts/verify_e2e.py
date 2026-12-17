@@ -15,10 +15,8 @@ import websockets
 from app.config import Settings
 from app.domain.buses import STEPS_PER_SEGMENT
 from app.domain.geo import first_fix_within
-from app.seed import DEMO_PASSWORD
-from app.simulation.route import interpolate_route
-
-DEMO_SEGMENTS = 4  # route-1 has five stops; used only for the printed duration estimate
+from app.seed import DEMO_PASSWORD, ROUTE_1
+from app.simulation.tracks import route_fixes
 
 # bus -> (route, [(student, guardian email)]): the first student boards at the first stop.
 FLEET = {
@@ -48,7 +46,7 @@ async def expected_route(client: httpx.AsyncClient, route_id: str) -> tuple[list
     """The stops the API serves and the GPS fixes a simulated device samples along them."""
     served = (await client.get(f"/routes/{route_id}")).raise_for_status().json()["stops"]
     stops = [{"lat": stop["lat"], "lon": stop["lon"]} for stop in served]
-    return stops, interpolate_route(stops, STEPS_PER_SEGMENT)
+    return stops, route_fixes(stops, STEPS_PER_SEGMENT)
 
 
 async def receive_trip(
@@ -109,7 +107,8 @@ async def receive_trip(
 
 async def main() -> None:
     settings = Settings.from_env()
-    print(f"each trip takes about {DEMO_SEGMENTS * STEPS_PER_SEGMENT * settings.simulation_interval_seconds:.0f}s at "
+    fixes = len(route_fixes([stop.location for stop in ROUTE_1.stops], STEPS_PER_SEGMENT))
+    print(f"each trip takes about {fixes * settings.simulation_interval_seconds:.0f}s at "
           f"SIMULATION_INTERVAL_SECONDS={settings.simulation_interval_seconds}; "
           "the simulator must use the same value", flush=True)
     public_url = str(settings.e2e_public_url or settings.e2e_base_url)

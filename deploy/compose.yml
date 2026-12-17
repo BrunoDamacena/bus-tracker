@@ -72,13 +72,13 @@ services:
 
   simulator:
     <<: *app
-    command: ["python", "-m", "app.simulation.device", "--bus-id", "bus-1", "--bus-id", "bus-2"]
+    command: ["python", "-m", "app.simulation.device", "--bus-id", "bus-1", "--bus-id", "bus-2", "--bus-id", "bus-3", "--bus-id", "bus-4"]
     environment:
       MQTT_HOST: mosquitto
       MQTT_USERNAME: simulator
       MQTT_PASSWORD: ${MQTT_SIMULATOR_PASSWORD:?set MQTT_SIMULATOR_PASSWORD}
-      # route-1 has about 1200 fixes: 0.25 s makes a trip last about five minutes.
-      SIMULATION_INTERVAL_SECONDS: ${SIMULATION_INTERVAL_SECONDS:-0.25}
+      # The GPX tracks hold one fix per second of driving: 1 is real time (22-30 minutes a trip).
+      SIMULATION_INTERVAL_SECONDS: ${SIMULATION_INTERVAL_SECONDS:-1}
     depends_on:
       mosquitto:
         condition: service_started
@@ -89,7 +89,8 @@ services:
     <<: *app
     profiles: ["driver"]
     command: ["python", "-m", "app.simulation.driver", "--base-url", "http://api:8000",
-              "--bus-id", "bus-1", "--bus-id", "bus-2", "--pause", "${DRIVER_PAUSE_SECONDS:-60}"]
+              "--bus-id", "bus-1", "--bus-id", "bus-2", "--bus-id", "bus-3", "--bus-id", "bus-4",
+              "--pause", "${DRIVER_PAUSE_SECONDS:-60}"]
     environment:
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
     depends_on:

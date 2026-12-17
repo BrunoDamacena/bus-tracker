@@ -90,8 +90,8 @@ there is no anonymous access. The broker port is not published at all.
   losing it on every redeploy can hit Let's Encrypt rate limits).
 - **Logs.** There is no access log, and Uvicorn's WebSocket lines have `?access_token=` redacted,
   because the WebSocket URL carries the token (browsers cannot set headers on a WebSocket).
-- **Trip length.** A trip lasts about 1200 × `SIMULATION_INTERVAL_SECONDS`
-  (0.25 s ≈ five minutes). `DRIVER_PAUSE_SECONDS` is the gap between trips.
+- **Trip length.** The tracks hold one fix per second of driving, so at the default
+  `SIMULATION_INTERVAL_SECONDS=1` a trip is real time (22–30 minutes); `0.25` is four times faster. `DRIVER_PAUSE_SECONDS` is the gap between trips.
 - **Updating.** `git pull`, then `up -d --build`. Migrations run first, and the demo seed is
   idempotent.
 - **Health.** `GET /health` (from the server) reports the broker and database connections; the

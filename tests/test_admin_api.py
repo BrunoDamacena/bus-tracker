@@ -22,9 +22,9 @@ def client(monkeypatch):
 
 def test_demo_catalog_is_available_without_a_database(client) -> None:
     buses = client.get("/buses", headers=ADMIN_HEADERS).json()
-    assert [b["id"] for b in buses] == ["bus-1", "bus-2"]
-    assert len(client.get("/students", headers=ADMIN_HEADERS).json()) == 14
-    assert len(client.get("/routes/route-1", headers=ADMIN_HEADERS).json()["stops"]) == 5
+    assert [b["id"] for b in buses] == ["bus-1", "bus-2", "bus-3", "bus-4"]
+    assert len(client.get("/students", headers=ADMIN_HEADERS).json()) == 22
+    assert len(client.get("/routes/route-1", headers=ADMIN_HEADERS).json()["stops"]) == 9
 
 
 @pytest.mark.parametrize("method, path", [
