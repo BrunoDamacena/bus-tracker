@@ -6,10 +6,10 @@
 # processes and silently break tracking.
 name: bus-tracker-demo
 
+# api, migrate, simulator and driver run one image. Only api builds it: several services building
+# the same tag in parallel fails with "already exists" on Docker's containerd image store.
 x-app: &app
-  image: bus-tracker-app   # one image shared by api, migrate, simulator and driver
-  build:
-    context: ..
+  image: bus-tracker-app
   restart: unless-stopped
 
 services:
@@ -33,6 +33,8 @@ services:
 
   api:
     <<: *app
+    build:
+      context: ..
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-access-log"]
     ports:
       - "127.0.0.1:${ADMIN_PORT:-8000}:8000"   # loopback only: admin access from the host (ssh tunnel)
@@ -61,6 +63,7 @@ services:
 
   migrate:
     <<: *app
+    pull_policy: never   # built by api, never pulled from a registry
     restart: "no"
     # Migrate, then load the demo catalog (idempotent). The demo guardians share a public password.
     command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
@@ -72,6 +75,7 @@ services:
 
   simulator:
     <<: *app
+    pull_policy: never   # built by api, never pulled from a registry
     command: ["python", "-m", "app.simulation.device", "--bus-id", "bus-1", "--bus-id", "bus-2", "--bus-id", "bus-3", "--bus-id", "bus-4"]
     environment:
       MQTT_HOST: mosquitto
@@ -87,6 +91,7 @@ services:
   # Disable with --scale driver=0 (the end-to-end verifier needs the buses free).
   driver:
     <<: *app
+    pull_policy: never   # built by api, never pulled from a registry
     profiles: ["driver"]
     command: ["python", "-m", "app.simulation.driver", "--base-url", "http://api:8000",
               "--bus-id", "bus-1", "--bus-id", "bus-2", "--bus-id", "bus-3", "--bus-id", "bus-4",
